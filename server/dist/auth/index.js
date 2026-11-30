@@ -4,6 +4,10 @@ import { sendVerificationCode, sendPasswordResetCode } from '../mailer.js';
 const SALT_ROUNDS = 10;
 const CODE_LENGTH = 6;
 const IP_DAILY_LIMIT = 3;
+// Подтверждение регистрации и сброс пароля по почте.
+// По умолчанию ВЫКЛЮЧЕНО (SMTP на сервере недоступен). Чтобы вернуть —
+// поставьте REQUIRE_EMAIL_VERIFICATION=true в .env и настройте SMTP_*.
+const requireEmailVerification = () => process.env.REQUIRE_EMAIL_VERIFICATION === 'true';
 function getClientIp(request) {
     const forwarded = request.headers['x-forwarded-for'];
     if (typeof forwarded === 'string')
@@ -50,6 +54,12 @@ export async function setupAuthRoutes(app) {
             return reply.code(429).send({ error: `С одного IP можно создать не более ${IP_DAILY_LIMIT} аккаунтов в сутки` });
         }
         const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
+        // Почта временно отключена: создаём аккаунт сразу, без кода подтверждения.
+        if (!requireEmailVerification()) {
+            const user = dbCreateUser(username, passwordHash, email, ip);
+            const token = app.jwt.sign({ userId: user.id, username: user.username });
+            return reply.send({ ok: true, token, user: { id: user.id, username: user.username } });
+        }
         dbSavePendingRegistration(username, passwordHash, email, ip);
         const code = generateCode();
         dbSaveVerificationCode('register', username, code);
@@ -114,6 +124,9 @@ export async function setupAuthRoutes(app) {
     // ── POST /api/auth/forgot-password ───────────────────────────────────────
     app.post('/api/auth/forgot-password', async (request, reply) => {
         const { email } = request.body ?? {};
+        if (!requireEmailVerification()) {
+            return reply.code(503).send({ error: 'Сброс пароля по почте временно отключён. Обратитесь к администратору.' });
+        }
         if (!email || !validateEmail(email)) {
             return reply.code(400).send({ error: 'Укажите корректный email' });
         }

@@ -15,7 +15,13 @@ function createTransporter() {
 
   console.log(`[MAILER] Configuring SMTP: ${host}:${port} secure=${secure} user=${user}`);
 
-  const t = nodemailer.createTransport({ host, port, secure, auth: { user, pass } });
+  const t = nodemailer.createTransport({
+    host, port, secure, auth: { user, pass },
+    family: 4,                 // принудительно IPv4 (частая причина ETIMEDOUT с Gmail)
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  } as any);
 
   // Verify connection at startup so errors appear in logs immediately
   t.verify().then(() => {

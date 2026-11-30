@@ -4,7 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WC3 Connector</title>
-  <link rel="icon" type="image/png" href="../assets/icon.png">
   <style>
     body {
       height: 100vh;
@@ -384,6 +383,8 @@
     const result = await window.connector.registerStart(username, password, email);
     setLoading(btn, false, 'Зарегистрироваться');
     if (!result.success) return showToast(result.error);
+    // Регистрация без подтверждения по почте: сервер сразу вошёл в аккаунт
+    if (result.user) return onAuthSuccess(result.user);
     pendingRegUsername = username;
     pendingRegEmail = email;
     document.getElementById('codeEmailHint').textContent = email;

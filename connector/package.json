@@ -9,7 +9,8 @@
     "dev": "concurrently \"npm run dev:main\" \"npm run dev:renderer\"",
     "dev:main": "tsc -p tsconfig.main.json && electron .",
     "dev:renderer": "vite",
-    "build": "npm run build:main && npm run build:renderer",
+    "build": "npm run build:icon && npm run build:main && npm run build:renderer",
+    "build:icon": "node build-icon.js",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
     "start": "electron .",
@@ -31,7 +32,7 @@
       "target": [
         "portable"
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.ico"
     }
   },
   "dependencies": {

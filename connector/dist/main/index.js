@@ -61,16 +61,28 @@ let currentPing = null;
 let lastGameInfoTime = 0;
 let gameEndedTimer = null;
 const GAME_END_TIMEOUT_MS = 15_000; // 15 сек без GAMEINFO = игра закончилась
-const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://130.78.13.15:3000';
+const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://185.125.101.19:3000';
 const SERVER_URL = process.env.WC3_SERVER_WS_URL || API_URL.replace(/^http/, 'ws') + '/ws';
 // Порт самого Warcraft III. Коннектор его НЕ занимает — он только обращается к WC3 по этому порту.
 const WC3_PORT = 6112;
+// Иконка окон. Лежит в dist/assets (туда её копирует build-icon.js), поэтому
+// попадает внутрь app.asar и находится и в dev-режиме, и в собранном .exe.
+const APP_ICON_PATH = path.join(__dirname, '../assets/icon.ico');
+function loadAppIcon() {
+    const img = electron_1.nativeImage.createFromPath(APP_ICON_PATH);
+    if (img.isEmpty())
+        console.error('[ICON] не удалось загрузить иконку:', APP_ICON_PATH);
+    return img;
+}
+// Нужен Windows для группировки окон и корректной иконки на панели задач.
+// Значение совпадает с appId в package.json.
+electron_1.app.setAppUserModelId('com.wc3connector.app');
 function createWindow() {
     mainWindow = new electron_1.BrowserWindow({
         width: 850,
         height: 650,
         resizable: false,
-        icon: path.join(__dirname, '../../build/icon.png'),
+        icon: loadAppIcon(),
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
@@ -105,7 +117,7 @@ function openChatWindow() {
         minWidth: 500,
         minHeight: 350,
         title: 'Чат лобби',
-        icon: path.join(__dirname, '../../build/icon.png'),
+        icon: loadAppIcon(),
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
@@ -475,6 +487,19 @@ electron_1.ipcMain.handle('connector:register-start', async (_e, username, passw
         const data = await res.json();
         if (!res.ok)
             return { success: false, error: data.error };
+        // Режим без подтверждения по почте: сервер сразу вернул токен — входим.
+        // (Чтобы вернуть проверку кодом, включите REQUIRE_EMAIL_VERIFICATION=true на сервере.)
+        if (data.token && data.user) {
+            cleanup();
+            const networkResult = await startNetworkStack();
+            if (!networkResult.success) {
+                return { success: false, error: `Не удалось запустить локальный прокси: ${networkResult.error}` };
+            }
+            currentUserId = data.user.id;
+            currentUsername = data.user.username;
+            connectWSClient(data.token);
+            return { success: true, user: data.user };
+        }
         return { success: true };
     }
     catch (err) {
