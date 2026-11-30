@@ -8,20 +8,6 @@ export const db: Database.Database = new Database('wc3connector.db');
 // All other tables are safe to CREATE IF NOT EXISTS.
 
 function ensureSchema() {
-  // Check users table columns
-  const cols = db.prepare("PRAGMA table_info(users)").all() as any[];
-  const colNames = cols.map(c => c.name);
-  const needsRebuild = cols.length > 0 && (
-    !colNames.includes('email') ||
-    !colNames.includes('email_verified') ||
-    !colNames.includes('last_ip')
-  );
-
-  if (needsRebuild) {
-    console.log('[DB] users table is outdated, rebuilding (no registered users yet)...');
-    db.exec('DROP TABLE IF EXISTS users');
-  }
-
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,7 +42,18 @@ function ensureSchema() {
     CREATE INDEX IF NOT EXISTS idx_codes_lookup ON verification_codes(type, identifier);
   `);
 
-  // Email index — created separately to avoid issues if column was just added
+  // Migrate older schemas in place instead of dropping user accounts.
+  const userColumns = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  const existingColumns = new Set(userColumns.map(column => column.name));
+  if (!existingColumns.has('email')) db.exec('ALTER TABLE users ADD COLUMN email TEXT');
+  if (!existingColumns.has('email_verified')) db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0');
+  if (!existingColumns.has('last_ip')) db.exec('ALTER TABLE users ADD COLUMN last_ip TEXT');
+
+  // Empty strings are not valid optional emails. Normalize old rows to NULL,
+  // because SQLite UNIQUE permits multiple NULL values but not multiple ''.
+  db.exec("UPDATE users SET email = NULL WHERE email = ''");
+
+  // Email index — NULL values are allowed for accounts without email.
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
 }
 
@@ -68,7 +65,7 @@ const stmtGetByUsername = db.prepare('SELECT * FROM users WHERE username = ?');
 const stmtGetByEmail    = db.prepare('SELECT * FROM users WHERE email = ?');
 const stmtGetById       = db.prepare('SELECT * FROM users WHERE id = ?');
 const stmtCreateUser    = db.prepare(
-  'INSERT INTO users (username, password_hash, email, email_verified, created_at, last_ip) VALUES (?, ?, ?, 1, ?, ?)'
+  'INSERT INTO users (username, password_hash, email, email_verified, created_at, last_ip) VALUES (?, ?, ?, ?, ?, ?)'
 );
 const stmtUpdatePassword  = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?');
 const stmtCountUsersByIp  = db.prepare(
@@ -79,8 +76,11 @@ const stmtSetLastIp = db.prepare('UPDATE users SET last_ip = ? WHERE id = ?');
 export const dbGetUserByUsername = (username: string): User | undefined =>
   stmtGetByUsername.get(username) as User | undefined;
 
-export const dbGetUserByEmail = (email: string): User | undefined =>
-  stmtGetByEmail.get(email) as User | undefined;
+export const dbGetUserByEmail = (email: string): User | undefined => {
+  const normalized = email?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  return stmtGetByEmail.get(normalized) as User | undefined;
+};
 
 export const dbGetUserById = (id: number): User | undefined =>
   stmtGetById.get(id) as User | undefined;
@@ -88,10 +88,12 @@ export const dbGetUserById = (id: number): User | undefined =>
 export const dbCreateUser = (
   username: string,
   passwordHash: string,
-  email: string,
-  ip: string
+  email: string | null,
+  ip: string,
+  emailVerified = 0
 ): User => {
-  const info = stmtCreateUser.run(username, passwordHash, email, Date.now(), ip);
+  const normalizedEmail = email?.trim().toLowerCase() || null;
+  const info = stmtCreateUser.run(username, passwordHash, normalizedEmail, emailVerified, Date.now(), ip);
   return stmtGetById.get(info.lastInsertRowid as number) as User;
 };
 

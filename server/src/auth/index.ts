@@ -42,7 +42,9 @@ export async function setupAuthRoutes(app: FastifyInstance) {
   app.post<{
     Body: { username: string; password: string; email?: string };
   }>('/api/auth/register/start', async (request, reply) => {
-    const { username, password, email } = request.body ?? {};
+    const { username, password } = request.body ?? {};
+    const emailInput = typeof request.body?.email === 'string' ? request.body.email.trim() : '';
+    const email = emailInput ? emailInput.toLowerCase() : undefined;
     const ip = getClientIp(request);
 
     if (!username || !password) {
@@ -77,7 +79,10 @@ export async function setupAuthRoutes(app: FastifyInstance) {
 
     // Почта временно отключена: создаём аккаунт сразу, без кода подтверждения.
     if (!requireEmailVerification()) {
-      const user = dbCreateUser(username, passwordHash, email || '', ip);
+      if (email && !validateEmail(email)) {
+        return reply.code(400).send({ error: 'Укажите корректный email или оставьте поле пустым' });
+      }
+      const user = dbCreateUser(username, passwordHash, email ?? null, ip, 0);
       const token = app.jwt.sign({ userId: user.id, username: user.username });
       return reply.send({ ok: true, token, user: { id: user.id, username: user.username } });
     }
@@ -136,7 +141,7 @@ export async function setupAuthRoutes(app: FastifyInstance) {
       return reply.code(409).send({ error: 'Этот email уже используется' });
     }
 
-    const user = dbCreateUser(username, pending.password_hash, pending.email, ip);
+    const user = dbCreateUser(username, pending.password_hash, pending.email, ip, 1);
     const token = app.jwt.sign({ userId: user.id, username: user.username });
 
     return reply.send({ token, user: { id: user.id, username: user.username } });

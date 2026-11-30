@@ -147,14 +147,14 @@ export function setupWebSocketServer(app: FastifyInstance) {
     if (!room || room.game_session_status !== 'relay_paused') return;
     const members = getClientsInRoom(roomId);
     if (members.some((member) => !member.connected)) return;
-    const infoIsFresh = !!room.game_info_updated_at && Date.now() - room.game_info_updated_at <= GAMEINFO_MAX_AGE_MS;
-    if (!infoIsFresh) roomGameInfo.delete(roomId);
-    room.game_session_status = infoIsFresh ? 'available' : 'unavailable';
+    // Если все подключены, возобновляем трансляцию. Не удаляем информацию об игре,
+    // чтобы лобби не падало во время загрузки карты.
+    room.game_session_status = 'available';
     notifyRoomClients(roomId, {
       type: WSMessageType.GAME_RELAY_RESUMED,
       payload: { roomId, gameSessionStatus: room.game_session_status },
     });
-    const freshGameInfo = infoIsFresh ? roomGameInfo.get(roomId) : undefined;
+    const freshGameInfo = roomGameInfo.get(roomId);
     if (freshGameInfo) {
       for (const guest of getConnectedClientsInRoom(roomId)) {
         if (!guest.is_host) send(guest.ws, { type: WSMessageType.ROOM_GAMEINFO, payload: { data: freshGameInfo } });
@@ -296,8 +296,7 @@ export function setupWebSocketServer(app: FastifyInstance) {
           const room = rooms.get(restored.room_id);
           if (room) {
             const info = roomGameInfo.get(room.id);
-            const freshInfo = info && room.game_info_updated_at && Date.now() - room.game_info_updated_at <= GAMEINFO_MAX_AGE_MS
-              ? info : undefined;
+            const freshInfo = info;
             send(ws, {
               type: WSMessageType.ROOM_RESTORED,
               payload: {

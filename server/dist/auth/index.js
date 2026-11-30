@@ -1,6 +1,12 @@
-import bcrypt from 'bcrypt';
-import { dbGetUserByUsername, dbGetUserByEmail, dbCreateUser, dbUpdatePassword, dbCountUsersFromIpToday, dbCountPendingFromIpToday, dbSavePendingRegistration, dbGetPendingByUsername, dbSaveVerificationCode, dbGetLatestCode, } from '../db/index.js';
-import { sendVerificationCode, sendPasswordResetCode } from '../mailer.js';
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.setupAuthRoutes = setupAuthRoutes;
+const bcrypt_1 = __importDefault(require("bcrypt"));
+const index_js_1 = require("../db/index.js");
+const mailer_js_1 = require("../mailer.js");
 const SALT_ROUNDS = 10;
 const CODE_LENGTH = 6;
 const IP_DAILY_LIMIT = 3;
@@ -20,9 +26,11 @@ function generateCode() {
 function validateEmail(email) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
 }
-export async function setupAuthRoutes(app) {
+async function setupAuthRoutes(app) {
     app.post('/api/auth/register/start', async (request, reply) => {
-        const { username, password, email } = request.body ?? {};
+        const { username, password } = request.body ?? {};
+        const emailInput = typeof request.body?.email === 'string' ? request.body.email.trim() : '';
+        const email = emailInput ? emailInput.toLowerCase() : undefined;
         const ip = getClientIp(request);
         if (!username || !password) {
             return reply.code(400).send({ error: 'Укажите логин и пароль' });
@@ -37,33 +45,36 @@ export async function setupAuthRoutes(app) {
             return reply.code(400).send({ error: 'Пароль: минимум 6 символов' });
         }
         // Дубли
-        if (dbGetUserByUsername(username)) {
+        if ((0, index_js_1.dbGetUserByUsername)(username)) {
             return reply.code(409).send({ error: 'Такой логин уже занят' });
         }
-        if (email && dbGetUserByEmail(email)) {
+        if (email && (0, index_js_1.dbGetUserByEmail)(email)) {
             return reply.code(409).send({ error: 'Этот email уже используется' });
         }
         // Rate limit: не более IP_DAILY_LIMIT завершённых + незавершённых регистраций с одного IP за 24ч
-        const completedToday = dbCountUsersFromIpToday(ip);
-        const pendingToday = dbCountPendingFromIpToday(ip);
+        const completedToday = (0, index_js_1.dbCountUsersFromIpToday)(ip);
+        const pendingToday = (0, index_js_1.dbCountPendingFromIpToday)(ip);
         if (completedToday + pendingToday >= IP_DAILY_LIMIT) {
             return reply.code(429).send({ error: `С одного IP можно создать не более ${IP_DAILY_LIMIT} аккаунтов в сутки` });
         }
-        const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
+        const passwordHash = await bcrypt_1.default.hash(password, SALT_ROUNDS);
         // Почта временно отключена: создаём аккаунт сразу, без кода подтверждения.
         if (!requireEmailVerification()) {
-            const user = dbCreateUser(username, passwordHash, email || '', ip);
+            if (email && !validateEmail(email)) {
+                return reply.code(400).send({ error: 'Укажите корректный email или оставьте поле пустым' });
+            }
+            const user = (0, index_js_1.dbCreateUser)(username, passwordHash, email ?? null, ip, 0);
             const token = app.jwt.sign({ userId: user.id, username: user.username });
             return reply.send({ ok: true, token, user: { id: user.id, username: user.username } });
         }
         if (!email || !validateEmail(email)) {
             return reply.code(400).send({ error: 'Укажите корректный email' });
         }
-        dbSavePendingRegistration(username, passwordHash, email, ip);
+        (0, index_js_1.dbSavePendingRegistration)(username, passwordHash, email, ip);
         const code = generateCode();
-        dbSaveVerificationCode('register', username, code);
+        (0, index_js_1.dbSaveVerificationCode)('register', username, code);
         try {
-            await sendVerificationCode(email, code);
+            await (0, mailer_js_1.sendVerificationCode)(email, code);
         }
         catch (err) {
             console.error('[MAIL] Failed to send verification code:', err);
@@ -78,11 +89,11 @@ export async function setupAuthRoutes(app) {
         if (!username || !code) {
             return reply.code(400).send({ error: 'Укажите логин и код' });
         }
-        const pending = dbGetPendingByUsername(username);
+        const pending = (0, index_js_1.dbGetPendingByUsername)(username);
         if (!pending) {
             return reply.code(400).send({ error: 'Регистрация не найдена. Начните заново.' });
         }
-        const record = dbGetLatestCode('register', username);
+        const record = (0, index_js_1.dbGetLatestCode)('register', username);
         if (!record) {
             return reply.code(400).send({ error: 'Код не найден. Начните регистрацию заново.' });
         }
@@ -93,13 +104,13 @@ export async function setupAuthRoutes(app) {
             return reply.code(400).send({ error: 'Неверный код' });
         }
         // Финальная проверка дублей (могло измениться пока ждали)
-        if (dbGetUserByUsername(username)) {
+        if ((0, index_js_1.dbGetUserByUsername)(username)) {
             return reply.code(409).send({ error: 'Такой логин уже занят' });
         }
-        if (dbGetUserByEmail(pending.email)) {
+        if ((0, index_js_1.dbGetUserByEmail)(pending.email)) {
             return reply.code(409).send({ error: 'Этот email уже используется' });
         }
-        const user = dbCreateUser(username, pending.password_hash, pending.email, ip);
+        const user = (0, index_js_1.dbCreateUser)(username, pending.password_hash, pending.email, ip, 1);
         const token = app.jwt.sign({ userId: user.id, username: user.username });
         return reply.send({ token, user: { id: user.id, username: user.username } });
     });
@@ -109,11 +120,11 @@ export async function setupAuthRoutes(app) {
         if (!username || !password) {
             return reply.code(400).send({ error: 'Укажите логин и пароль' });
         }
-        const user = dbGetUserByUsername(username);
+        const user = (0, index_js_1.dbGetUserByUsername)(username);
         if (!user) {
             return reply.code(401).send({ error: 'Неверный логин или пароль' });
         }
-        const ok = await bcrypt.compare(password, user.password_hash);
+        const ok = await bcrypt_1.default.compare(password, user.password_hash);
         if (!ok) {
             return reply.code(401).send({ error: 'Неверный логин или пароль' });
         }
@@ -129,15 +140,15 @@ export async function setupAuthRoutes(app) {
         if (!email || !validateEmail(email)) {
             return reply.code(400).send({ error: 'Укажите корректный email' });
         }
-        const user = dbGetUserByEmail(email);
+        const user = (0, index_js_1.dbGetUserByEmail)(email);
         // Не раскрываем, есть ли email в базе
         if (!user) {
             return reply.send({ ok: true });
         }
         const code = generateCode();
-        dbSaveVerificationCode('reset', email, code);
+        (0, index_js_1.dbSaveVerificationCode)('reset', email, code);
         try {
-            await sendPasswordResetCode(email, code);
+            await (0, mailer_js_1.sendPasswordResetCode)(email, code);
         }
         catch (err) {
             console.error('[MAIL] Failed to send password reset code:', err);
@@ -154,11 +165,11 @@ export async function setupAuthRoutes(app) {
         if (newPassword.length < 6) {
             return reply.code(400).send({ error: 'Новый пароль: минимум 6 символов' });
         }
-        const user = dbGetUserByEmail(email);
+        const user = (0, index_js_1.dbGetUserByEmail)(email);
         if (!user) {
             return reply.code(400).send({ error: 'Аккаунт с таким email не найден' });
         }
-        const record = dbGetLatestCode('reset', email);
+        const record = (0, index_js_1.dbGetLatestCode)('reset', email);
         if (!record) {
             return reply.code(400).send({ error: 'Код не найден. Запросите новый.' });
         }
@@ -168,8 +179,8 @@ export async function setupAuthRoutes(app) {
         if (record.code !== code.trim()) {
             return reply.code(400).send({ error: 'Неверный код' });
         }
-        const hash = await bcrypt.hash(newPassword, SALT_ROUNDS);
-        dbUpdatePassword(user.id, hash);
+        const hash = await bcrypt_1.default.hash(newPassword, SALT_ROUNDS);
+        (0, index_js_1.dbUpdatePassword)(user.id, hash);
         return reply.send({ ok: true });
     });
     // ── GET /api/auth/verify ──────────────────────────────────────────────────

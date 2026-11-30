@@ -29,6 +29,10 @@ let currentPing: number | null = null;
 let lastGameInfoTime = 0;
 let gameEndedTimer: NodeJS.Timeout | null = null;
 const GAME_END_TIMEOUT_MS = 15_000; // 15 сек без GAMEINFO = игра закончилась
+// Автозакрытие лобби при пропаже GAMEINFO ОТКЛЮЧЕНО: во время долгой загрузки карты
+// Warcraft III перестаёт рассылать GAMEINFO, и лобби закрывалось до того, как все успевали
+// загрузиться. Чтобы вернуть функцию, поставьте true.
+const AUTO_CLOSE_ON_GAMEINFO_TIMEOUT = false;
 
 const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://185.125.101.19:3000';
 const SERVER_URL = process.env.WC3_SERVER_WS_URL || API_URL.replace(/^http/, 'ws') + '/ws';
@@ -186,7 +190,9 @@ function resetGameEndedTimer() {
   if (gameEndedTimer) clearTimeout(gameEndedTimer);
   gameEndedTimer = null;
   lastGameInfoTime = Date.now();
-  
+
+  if (!AUTO_CLOSE_ON_GAMEINFO_TIMEOUT) return;
+
   if (role === 'host') {
     gameEndedTimer = setTimeout(() => {
       if (role === 'host' && lastGameInfoTime > 0 && Date.now() - lastGameInfoTime >= GAME_END_TIMEOUT_MS) {
