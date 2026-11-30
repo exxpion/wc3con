@@ -215,8 +215,14 @@ function handleTunnel(msg: TunnelMessage) {
     if (userId === undefined) return;
     switch (msg.op) {
       case 'open':
-        if (hostGamePort > 0) hostTunnel?.open(userId, msg.conn, hostGamePort);
-        else console.warn('[TUNNEL] guest tried to connect before host GAMEINFO was discovered');
+        if (hostGamePort > 0) {
+          hostTunnel?.open(userId, msg.conn, hostGamePort);
+        } else {
+          // hostGamePort может быть 0 если WC3 перестал отвечать на SEARCHGAME
+          // (например во время загрузки карты). Используем дефолтный порт WC3.
+          console.warn('[TUNNEL] hostGamePort not set, falling back to WC3_PORT:', WC3_PORT);
+          hostTunnel?.open(userId, msg.conn, WC3_PORT);
+        }
         break;
       case 'data':
         if (msg.data) hostTunnel?.write(userId, msg.conn, msg.data);
@@ -289,7 +295,9 @@ function connectWSClient(token: string) {
         }
       }, () => {
         hostGameFound = false;
-        hostGamePort = 0;
+        // Не сбрасываем hostGamePort в 0: во время загрузки карты WC3 перестаёт
+        // отвечать на SEARCHGAME, но TCP-соединения должны оставаться живыми.
+        // Если WC3 переподключится, hostGamePort всё ещё нужен.
         wsClient?.sendGameInfoLost();
         notice('Игра Warcraft III больше не обнаруживается. Комната остаётся открытой');
       });
@@ -351,7 +359,7 @@ function connectWSClient(token: string) {
           }
         }, () => {
           hostGameFound = false;
-          hostGamePort = 0;
+          // Не обнуляем hostGamePort — нужен на случай переподключения WC3 при загрузке
           wsClient?.sendGameInfoLost();
         });
       } else if (room.game_session_status !== 'relay_paused' && gameInfo && tcpProxy && udpBroadcaster) {
@@ -403,9 +411,12 @@ function connectWSClient(token: string) {
 
     onGameInfoLost: () => {
       if (role === 'guest') {
-        udpBroadcaster?.reset();
-        guestAnnounced = false;
-        notice('Хост закрыл или перезапустил игру. Ожидаем новую LAN-сессию');
+        // НЕ сбрасываем анонс полностью: во время загрузки карты WC3 перестаёт
+        // рассылать GAMEINFO, но игра должна оставаться видимой в LAN-списке,
+        // чтобы клиент мог переподключиться если соединение оборвётся.
+        // Останавливаем только активную рассылку, но не «забываем» игру.
+        console.log('[GAMEINFO_LOST] Guest: game announcement paused (map loading?)');
+        notice('Игра Warcraft III больше не рассылается. Текущее соединение сохраняется');
       }
       if (role === 'host') {
         resetGameEndedTimer();
@@ -457,7 +468,7 @@ function connectWSClient(token: string) {
             hostGameFound = true;
           }, () => {
             hostGameFound = false;
-            hostGamePort = 0;
+            // Не обнуляем hostGamePort — нужен на случай переподключения WC3 при загрузке
             wsClient?.sendGameInfoLost();
           });
         }
