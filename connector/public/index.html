@@ -214,39 +214,12 @@
       <input type="text" id="loginUsername" placeholder="Имя пользователя" autocomplete="off" />
       <input type="password" id="loginPassword" placeholder="Пароль" />
       <button class="btn btn-primary" id="loginBtn" onclick="doLogin()">Войти</button>
-      <button class="link-btn" onclick="showForgot()">Забыли пароль?</button>
     </div>
 
     <div id="registerFields" style="display:none">
       <input type="text" id="regUsername" placeholder="Имя пользователя (латиница, цифры, _)" autocomplete="off" />
       <input type="password" id="regPassword" placeholder="Пароль (минимум 6 символов)" />
-      <input type="email" id="regEmail" placeholder="Email (для подтверждения)" />
       <button class="btn btn-primary" id="regBtn" onclick="doRegisterStart()">Зарегистрироваться</button>
-    </div>
-
-    <div id="registerCodeFields" style="display:none">
-      <p class="auth-hint">Код подтверждения отправлен на <strong id="codeEmailHint"></strong>.<br>Введите его ниже (код действителен 10 минут).</p>
-      <input type="text" id="regCode" placeholder="6-значный код" maxlength="6" autocomplete="off" style="letter-spacing:4px;text-align:center;font-size:20px" />
-      <button class="btn btn-primary" id="regConfirmBtn" onclick="doRegisterConfirm()">Подтвердить</button>
-      <button class="link-btn" onclick="doRegisterStart()">Отправить код повторно</button>
-      <button class="link-btn" onclick="switchTab('register')">Изменить данные</button>
-    </div>
-
-    <div id="forgotEmailFields" style="display:none">
-      <p class="auth-hint">Введите email, указанный при регистрации. Вышлем код для сброса пароля.</p>
-      <input type="email" id="forgotEmail" placeholder="Email" />
-      <button class="btn btn-primary" id="forgotBtn" onclick="doForgotStart()">Выслать код</button>
-      <button class="link-btn" onclick="showLogin()">Вернуться ко входу</button>
-    </div>
-
-    <div id="forgotCodeFields" style="display:none">
-      <p class="auth-hint">Введите код из письма и новый пароль.</p>
-      <input type="text" id="resetCode" placeholder="6-значный код" maxlength="6" autocomplete="off" style="letter-spacing:4px;text-align:center;font-size:20px" />
-      <input type="password" id="resetPassword" placeholder="Новый пароль (минимум 6 символов)" />
-      <input type="password" id="resetPasswordConfirm" placeholder="Повторите новый пароль" />
-      <button class="btn btn-primary" id="resetBtn" onclick="doReset()">Сохранить пароль</button>
-      <button class="link-btn" onclick="doForgotStart()">Отправить код повторно</button>
-      <button class="link-btn" onclick="showLogin()">Вернуться ко входу</button>
     </div>
   </div>
 </div>
@@ -376,68 +349,18 @@
   async function doRegisterStart() {
     const username = document.getElementById('regUsername').value.trim();
     const password = document.getElementById('regPassword').value;
-    const email    = document.getElementById('regEmail').value.trim();
-    if (!username || !password || !email) return showToast('Заполните все поля');
+    if (!username || !password) return showToast('Введите логин и пароль');
     const btn = document.getElementById('regBtn');
     setLoading(btn, true, 'Зарегистрироваться');
-    const result = await window.connector.registerStart(username, password, email);
+    const result = await window.connector.registerStart(username, password, '');
     setLoading(btn, false, 'Зарегистрироваться');
-    if (!result.success) return showToast(result.error);
-    // Регистрация без подтверждения по почте: сервер сразу вошёл в аккаунт
-    if (result.user) return onAuthSuccess(result.user);
-    pendingRegUsername = username;
-    pendingRegEmail = email;
-    document.getElementById('codeEmailHint').textContent = email;
-    document.getElementById('regCode').value = '';
-    showAuthTabs(false);
-    showPanel('registerCodeFields');
-    showToast('Код отправлен на ' + email, true);
-  }
-
-  async function doRegisterConfirm() {
-    const code = document.getElementById('regCode').value.trim();
-    if (!code || code.length !== 6) return showToast('Введите 6-значный код');
-    const btn = document.getElementById('regConfirmBtn');
-    setLoading(btn, true, 'Подтвердить');
-    const result = await window.connector.registerConfirm(pendingRegUsername, code);
-    setLoading(btn, false, 'Подтвердить');
     if (!result.success) return showToast(result.error);
     onAuthSuccess(result.user);
   }
 
-  async function doForgotStart() {
-    const email = document.getElementById('forgotEmail').value.trim();
-    if (!email) return showToast('Введите email');
-    const btn = document.getElementById('forgotBtn');
-    setLoading(btn, true, 'Выслать код');
-    const result = await window.connector.forgotPassword(email);
-    setLoading(btn, false, 'Выслать код');
-    if (!result.success) return showToast(result.error);
-    pendingForgotEmail = email;
-    document.getElementById('resetCode').value = '';
-    document.getElementById('resetPassword').value = '';
-    document.getElementById('resetPasswordConfirm').value = '';
-    showPanel('forgotCodeFields');
-    showToast('Если email зарегистрирован — письмо отправлено', true);
-  }
-
-  async function doReset() {
-    const code     = document.getElementById('resetCode').value.trim();
-    const pass     = document.getElementById('resetPassword').value;
-    const passConf = document.getElementById('resetPasswordConfirm').value;
-    if (!code || code.length !== 6) return showToast('Введите 6-значный код');
-    if (!pass) return showToast('Введите новый пароль');
-    if (pass !== passConf) return showToast('Пароли не совпадают');
-    const btn = document.getElementById('resetBtn');
-    setLoading(btn, true, 'Сохранить пароль');
-    const result = await window.connector.resetPassword(pendingForgotEmail, code, pass);
-    setLoading(btn, false, 'Сохранить пароль');
-    if (!result.success) return showToast(result.error);
-    showToast('Пароль изменён! Войдите с новым паролем.', true);
-    document.getElementById('loginUsername').value = '';
-    document.getElementById('loginPassword').value = '';
-    showLogin();
-  }
+  async function doRegisterConfirm() {}
+  async function doForgotStart() {}
+  async function doReset() {}
 
   function onAuthSuccess(user) {
     document.getElementById('authWrap').style.display = 'none';

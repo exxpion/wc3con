@@ -21,12 +21,11 @@ function validateEmail(email) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
 }
 export async function setupAuthRoutes(app) {
-    // ── POST /api/auth/register/start ─────────────────────────────────────────
     app.post('/api/auth/register/start', async (request, reply) => {
         const { username, password, email } = request.body ?? {};
         const ip = getClientIp(request);
-        if (!username || !password || !email) {
-            return reply.code(400).send({ error: 'Укажите логин, пароль и email' });
+        if (!username || !password) {
+            return reply.code(400).send({ error: 'Укажите логин и пароль' });
         }
         if (username.length < 3 || username.length > 20) {
             return reply.code(400).send({ error: 'Логин: от 3 до 20 символов' });
@@ -37,14 +36,11 @@ export async function setupAuthRoutes(app) {
         if (password.length < 6) {
             return reply.code(400).send({ error: 'Пароль: минимум 6 символов' });
         }
-        if (!validateEmail(email)) {
-            return reply.code(400).send({ error: 'Укажите корректный email' });
-        }
         // Дубли
         if (dbGetUserByUsername(username)) {
             return reply.code(409).send({ error: 'Такой логин уже занят' });
         }
-        if (dbGetUserByEmail(email)) {
+        if (email && dbGetUserByEmail(email)) {
             return reply.code(409).send({ error: 'Этот email уже используется' });
         }
         // Rate limit: не более IP_DAILY_LIMIT завершённых + незавершённых регистраций с одного IP за 24ч
@@ -56,9 +52,12 @@ export async function setupAuthRoutes(app) {
         const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
         // Почта временно отключена: создаём аккаунт сразу, без кода подтверждения.
         if (!requireEmailVerification()) {
-            const user = dbCreateUser(username, passwordHash, email, ip);
+            const user = dbCreateUser(username, passwordHash, email || '', ip);
             const token = app.jwt.sign({ userId: user.id, username: user.username });
             return reply.send({ ok: true, token, user: { id: user.id, username: user.username } });
+        }
+        if (!email || !validateEmail(email)) {
+            return reply.code(400).send({ error: 'Укажите корректный email' });
         }
         dbSavePendingRegistration(username, passwordHash, email, ip);
         const code = generateCode();
