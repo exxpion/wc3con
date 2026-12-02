@@ -34,7 +34,7 @@ const GAME_END_TIMEOUT_MS = 15_000; // 15 сек без GAMEINFO = игра за
 // загрузиться. Чтобы вернуть функцию, поставьте true.
 const AUTO_CLOSE_ON_GAMEINFO_TIMEOUT = false;
 
-const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://185.125.101.19:3000';
+const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://185.125.101.19:3001';
 const SERVER_URL = process.env.WC3_SERVER_WS_URL || API_URL.replace(/^http/, 'ws') + '/ws';
 // Порт самого Warcraft III. Коннектор его НЕ занимает — он только обращается к WC3 по этому порту.
 const WC3_PORT = 6112;
@@ -50,13 +50,16 @@ function loadAppIcon() {
 
 // Нужен Windows для группировки окон и корректной иконки на панели задач.
 // Значение совпадает с appId в package.json.
-app.setAppUserModelId('com.wc3connector.app');
+app.setAppUserModelId('com.wc3connector.app.test');
+// Изолировать userData от прод-версии, чтобы токены теста и прода не перемешивались.
+app.setPath('userData', path.join(app.getPath('appData'), 'WC3 Connector TEST'));
 
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 850,
     height: 650,
     resizable: false,
+    title: 'WC3 Connector TEST',
     icon: loadAppIcon(),
     webPreferences: {
       nodeIntegration: false,
@@ -95,7 +98,7 @@ function openChatWindow() {
     height: 500,
     minWidth: 500,
     minHeight: 350,
-    title: 'Чат лобби',
+    title: '[TEST] Чат лобби',
     icon: loadAppIcon(),
     webPreferences: {
       nodeIntegration: false,

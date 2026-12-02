@@ -10,7 +10,7 @@ import {
   roomChat, roomChatJoinedAt, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH,
 } from '../game/rooms.js';
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const RECONNECT_GRACE_MS = 180_000;
 const GAMEINFO_MAX_AGE_MS = 9_000;
 const expiredRoomByUser = new Map<number, string>();

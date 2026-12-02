@@ -2,7 +2,7 @@ import { WebSocket } from 'ws';
 import { WSMessageType } from '../types.js';
 import { parseGameInfo } from './protocol';
 
-export const WS_PROTOCOL_VERSION = 1;
+export const WS_PROTOCOL_VERSION = 2;
 export type TunnelOp = 'open' | 'data' | 'close' | 'close_all';
 export interface TunnelMessage {
   from?: number;
