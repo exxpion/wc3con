@@ -16,11 +16,11 @@ export function generateRoomId(): string {
   return randomBytes(8).toString('hex');
 }
 
-export function createRoom(name: string, map: string, hostUserId: number, maxPlayers = 12): GameRoom {
+export function createRoom(name: string, map: string, hostUserId: number, maxPlayers = 12, mode: 'host' | 'bot' = 'host'): GameRoom {
   const room: GameRoom = {
     id: generateRoomId(), name, map, host_user_id: hostUserId,
     max_players: maxPlayers, current_players: 1, created_at: Date.now(),
-    status: 'waiting', game_session_status: 'not_created',
+    status: 'waiting', game_session_status: 'not_created', mode,
   };
   rooms.set(room.id, room);
   return room;
@@ -36,7 +36,7 @@ export function joinRoom(roomId: string): GameRoom | null {
 export function leaveRoom(roomId: string, userId: number): void {
   const room = rooms.get(roomId);
   if (!room) return;
-  if (room.host_user_id === userId) {
+  if (room.host_user_id === userId && room.mode !== 'bot') {
     closeRoom(roomId);
     return;
   }

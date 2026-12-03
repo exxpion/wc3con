@@ -141,8 +141,8 @@ export class WSRelayClient {
     ws?.close(1000, 'client logout');
   }
 
-  createRoom(name: string, map: string, maxPlayers = 12): boolean {
-    return this.send({ type: WSMessageType.CREATE_ROOM, payload: { name, map, maxPlayers } });
+  createRoom(name: string, map: string, maxPlayers = 12, mode: 'host' | 'bot' = 'host'): boolean {
+    return this.send({ type: WSMessageType.CREATE_ROOM, payload: { name, map, maxPlayers, mode } });
   }
 
   joinRoom(roomId: string): boolean {

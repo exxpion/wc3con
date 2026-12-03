@@ -30,6 +30,7 @@ export interface GameRoom {
   status: 'waiting' | 'started' | 'finished';
   game_session_status: GameSessionStatus;
   game_info_updated_at?: number;
+  mode?: 'host' | 'bot';
 }
 
 export interface ChatMessage {

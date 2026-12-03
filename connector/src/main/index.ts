@@ -282,6 +282,22 @@ function connectWSClient(token: string) {
     // ── Мы создали комнату: мы ХОСТ ──
     onRoomCreated: (roomId, room) => {
       console.log('Room created:', roomId);
+      if (room?.mode === 'bot') {
+        // Режим «бот»: создатель — такой же гость, probe не запускаем
+        role = 'guest';
+        guestAnnounced = false;
+        currentPing = null;
+        roomPlayers = currentUserId && currentUsername
+          ? [{ userId: currentUserId, username: currentUsername }] : [];
+        openChatWindow();
+        wsClient?.sendPing();
+        sendToRenderer('connector:banner', {
+          title: 'Комната-бот создана — ждём игру бота',
+          hint: 'Когда бот создаст игру, она появится в Warcraft III → Локальная сеть',
+        });
+        sendToRenderer('connector:room-created', roomId);
+        return;
+      }
       role = 'host';
       hostGameFound = false;
       roomPlayers = currentUserId && currentUsername
@@ -340,7 +356,7 @@ function connectWSClient(token: string) {
 
     onRoomRestored: (roomId, room, gameInfo) => {
       console.log('[ROOM] restored after relay reconnect:', roomId);
-      role = room.host_user_id === currentUserId ? 'host' : 'guest';
+      role = room.mode !== 'bot' && room.host_user_id === currentUserId ? 'host' : 'guest';
       currentPing = null;
       if (Array.isArray(room.members)) {
         roomPlayers = room.members;
@@ -626,12 +642,13 @@ ipcMain.handle('connector:reset-password', async (_e, email: string, code: strin
   }
 });
 
-ipcMain.handle('connector:create-room', async (_e, name: string, map: string) => {
+ipcMain.handle('connector:create-room', async (_e, name: string, map: string, mode?: string) => {
   if (!wsClient?.isConnected()) {
     return { success: false, error: 'Not connected to server' };
   }
   // name/map — только подпись в списке комнат; реальную игру хост создаёт в самом WC3
-  const sent = wsClient.createRoom(name, map, 12);
+  const roomMode = mode === 'bot' || process.env.WC3_BOT_MODE === '1' ? 'bot' : 'host';
+  const sent = wsClient.createRoom(name, map, 12, roomMode);
   return sent ? { success: true } : { success: false, error: 'Relay authentication is not complete yet' };
 });
 
