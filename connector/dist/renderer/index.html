@@ -370,19 +370,32 @@
 
   async function selectMapPath() {
     const result = await window.connector.selectMapPath();
-    if (result.success && result.path) {
-      selectedMapPath = result.path;
-      document.getElementById('mapName').value = result.name;
-      localStorage.setItem('wc3MapPath', result.path);
+    if (!result.success || !result.path) return;
+    
+    // Upload map to VPS
+    const btn = document.querySelector('.create-row .btn-primary');
+    const origText = btn.textContent;
+    setLoading(btn, true, origText);
+    const uploadResult = await window.connector.uploadMap(result.path);
+    setLoading(btn, false, origText);
+    
+    if (!uploadResult.success) {
+      showToast(uploadResult.error || 'Ошибка загрузки карты');
+      return;
     }
+    
+    selectedMapPath = uploadResult.filename; // filename on server
+    document.getElementById('mapName').value = uploadResult.name || uploadResult.filename;
+    localStorage.setItem('wc3MapPath', result.path);
+    showToast(`Карта загружена: ${uploadResult.name || uploadResult.filename}`, true);
   }
 
   async function doCreateRoom() {
     if (inRoom) return showToast('Сначала выйдите из текущей игры');
     const name = document.getElementById('roomName').value.trim();
-    const map  = document.getElementById('mapName').value.trim();
-    if (!name || !map) return showToast('Введите название и карту');
-    const result = await window.connector.createRoom(name, map);
+    if (!name) return showToast('Введите название');
+    if (!selectedMapPath) return showToast('Выберите карту');
+    const result = await window.connector.createRoom(name, selectedMapPath);
     if (!result.success) showToast(result.error);
   }
 

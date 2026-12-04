@@ -3,7 +3,9 @@ import path from 'path';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
+import multipart from '@fastify/multipart';
 import { setupAuthRoutes } from './auth/index.js';
+import { setupMapRoutes } from './routes/maps.js';
 import { setupWebSocketServer } from './ws/index.js';
 import { startDbCleanup } from './db/index.js';
 import { initMailer } from './mailer.js';
@@ -44,8 +46,10 @@ async function start() {
   try {
     await app.register(cors, { origin: true, credentials: true });
     await app.register(jwt, { secret: jwtSecret });
+    await app.register(multipart, { limits: { fileSize: 10 * 1024 * 1024 } });
 
     setupAuthRoutes(app);
+    await setupMapRoutes(app);
     setupWebSocketServer(app);
     startDbCleanup();
 

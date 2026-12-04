@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import { ExpBot } from './expbot.js';
+import { ensureMapsDir } from './map-parser.js';
 
 const HTTP_PORT = Number(process.env.BOT_HTTP_PORT ?? 6120);
 const bot = new ExpBot();
@@ -28,6 +29,7 @@ app.get('/health', async (req, reply) => {
 
 async function start() {
   try {
+    await ensureMapsDir();
     await bot.start();
     await app.listen({ port: HTTP_PORT, host: '127.0.0.1' });
     console.log(`[ExpBot HTTP] listening on 127.0.0.1:${HTTP_PORT}`);

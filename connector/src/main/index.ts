@@ -646,9 +646,30 @@ ipcMain.handle('connector:create-room', async (_e, name: string, map: string) =>
   if (!wsClient?.isConnected()) {
     return { success: false, error: 'Not connected to server' };
   }
-  // name/map — только подпись в списке комнат; реальную игру хост создаёт в самом WC3
   const sent = wsClient.createRoom(name, map, 12, 'bot');
   return sent ? { success: true } : { success: false, error: 'Relay authentication is not complete yet' };
+});
+
+ipcMain.handle('connector:upload-map', async (_e, filePath: string) => {
+  const fs = require('fs');
+  const FormData = require('form-data');
+  if (!wsClient?.isConnected()) {
+    return { success: false, error: 'Not connected to server' };
+  }
+  try {
+    const form = new FormData();
+    form.append('file', fs.createReadStream(filePath));
+    const res = await fetch(`${API_URL}/api/maps/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${wsClient.getToken()}` },
+      body: form,
+    });
+    const data: any = await res.json();
+    if (!res.ok) return { success: false, error: data.error || 'Upload failed' };
+    return { success: true, ...data };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
 });
 
 ipcMain.handle('connector:join-room', async (_e, roomId: string) => {

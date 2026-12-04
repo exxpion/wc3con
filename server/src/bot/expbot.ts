@@ -1,6 +1,7 @@
 import dgram from 'dgram';
 import net from 'net';
 import { randomBytes } from 'crypto';
+import path from 'path';
 import {
   buildGameInfo, buildRejectJoin, buildSlotInfo, buildCountdownStart,
   buildGameLoadedSelf, buildChatFromHost, parseReqJoin, parseChatToHost,
@@ -8,6 +9,9 @@ import {
   SLOT_OPEN, SLOT_CLOSED, SLOT_OCCUPIED, WC3_VERSION,
 } from './protocol.js';
 
+import { ensureMapsDir, getMapPath, parseMapInfo } from './map-parser.js';
+
+const MAPS_DIR = process.env.MAPS_DIR || path.join(process.cwd(), 'maps');
 const UDP_PORT = Number(process.env.BOT_UDP_PORT ?? 6112);
 const TCP_PORT = Number(process.env.BOT_TCP_PORT ?? 6113);
 const BROADCAST_INTERVAL_MS = 2000;
@@ -69,10 +73,18 @@ export class ExpBot {
 
   createGame(name: string, mapPath: string, mapName: string, maxPlayers = 12): void {
     if (this.game) this.closeGame();
+    const fullMapPath = getMapPath(mapPath);
+    parseMapInfo(fullMapPath).then((info) => {
+      if (info) {
+        this.game!.maxPlayers = Math.min(maxPlayers, info.players);
+        console.log(`[ExpBot] parsed map: ${info.name} by ${info.author}, ${info.players} players`);
+      }
+    }).catch(() => {});
+    
     this.game = {
       id: randomBytes(4).readUInt32LE(0),
       name,
-      mapPath,
+      mapPath: fullMapPath,
       mapName,
       maxPlayers,
       players: new Map(),

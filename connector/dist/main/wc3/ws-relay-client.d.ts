@@ -1,4 +1,4 @@
-export declare const WS_PROTOCOL_VERSION = 1;
+export declare const WS_PROTOCOL_VERSION = 2;
 export type TunnelOp = 'open' | 'data' | 'close' | 'close_all';
 export interface TunnelMessage {
     from?: number;
@@ -54,10 +54,12 @@ export declare class WSRelayClient {
     private queuedTunnelBytes;
     private reportedUnknownTypes;
     private pingTimestamp;
+    private token;
     constructor(options: WSClientOptions);
+    getToken(): string;
     connect(): void;
     disconnect(): void;
-    createRoom(name: string, map: string, maxPlayers?: number): boolean;
+    createRoom(name: string, map: string, maxPlayers?: number, mode?: 'host' | 'bot'): boolean;
     joinRoom(roomId: string): boolean;
     leaveRoom(): void;
     requestRoomList(): void;

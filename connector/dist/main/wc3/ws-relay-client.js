@@ -4,7 +4,7 @@ exports.WSRelayClient = exports.WS_PROTOCOL_VERSION = void 0;
 const ws_1 = require("ws");
 const types_js_1 = require("../types.js");
 const protocol_1 = require("./protocol");
-exports.WS_PROTOCOL_VERSION = 1;
+exports.WS_PROTOCOL_VERSION = 2;
 // Binary tunnel frame: [1 op][4 conn LE][4 userId LE][data?]
 const BIN_OP = { open: 1, data: 2, close: 3, close_all: 4 };
 const BIN_OP_TO_STR = { 1: 'open', 2: 'data', 3: 'close', 4: 'close_all' };
@@ -25,8 +25,13 @@ class WSRelayClient {
     queuedTunnelBytes = 0;
     reportedUnknownTypes = new Set();
     pingTimestamp = null;
+    token;
     constructor(options) {
         this.options = options;
+        this.token = options.token;
+    }
+    getToken() {
+        return this.token;
     }
     connect() {
         if (this.ws || this.isConnecting || this.stopped)
@@ -112,8 +117,8 @@ class WSRelayClient {
         this.queuedTunnelBytes = 0;
         ws?.close(1000, 'client logout');
     }
-    createRoom(name, map, maxPlayers = 12) {
-        return this.send({ type: types_js_1.WSMessageType.CREATE_ROOM, payload: { name, map, maxPlayers } });
+    createRoom(name, map, maxPlayers = 12, mode = 'host') {
+        return this.send({ type: types_js_1.WSMessageType.CREATE_ROOM, payload: { name, map, maxPlayers, mode } });
     }
     joinRoom(roomId) {
         return this.send({ type: types_js_1.WSMessageType.JOIN_ROOM, payload: { roomId } });

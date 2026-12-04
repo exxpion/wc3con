@@ -137,7 +137,7 @@ export function setupWebSocketServer(app: FastifyInstance) {
     try {
       await callBotHttp('POST', '/create', {
         name: room.name,
-        mapPath: `Maps\\Download\\${mapName}`,
+        mapPath: mapName,
         mapName,
         maxPlayers: room.max_players,
       });

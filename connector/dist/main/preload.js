@@ -11,6 +11,7 @@ electron_1.contextBridge.exposeInMainWorld('connector', {
     resetPassword: (email, code, newPassword) => electron_1.ipcRenderer.invoke('connector:reset-password', email, code, newPassword),
     // ── Rooms ─────────────────────────────────────────────────────────────────
     createRoom: (name, map) => electron_1.ipcRenderer.invoke('connector:create-room', name, map),
+    uploadMap: (filePath) => electron_1.ipcRenderer.invoke('connector:upload-map', filePath),
     joinRoom: (roomId) => electron_1.ipcRenderer.invoke('connector:join-room', roomId),
     leaveRoom: () => electron_1.ipcRenderer.invoke('connector:leave-room'),
     // ── File / Launch ─────────────────────────────────────────────────────────

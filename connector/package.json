@@ -37,10 +37,13 @@
     }
   },
   "dependencies": {
+    "form-data": "^4.0.6",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "^20.10.6",
+    "@types/plist": "^3.0.5",
+    "@types/verror": "^1.10.11",
     "@types/ws": "^8.5.10",
     "@vitejs/plugin-react": "^4.2.1",
     "concurrently": "^8.2.2",

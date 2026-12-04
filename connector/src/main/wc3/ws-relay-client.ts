@@ -55,8 +55,15 @@ export class WSRelayClient {
   private queuedTunnelBytes = 0;
   private reportedUnknownTypes = new Set<string>();
   private pingTimestamp: number | null = null;
+  private token: string;
 
-  constructor(private options: WSClientOptions) {}
+  constructor(private options: WSClientOptions) {
+    this.token = options.token;
+  }
+
+  getToken(): string {
+    return this.token;
+  }
 
   connect(): void {
     if (this.ws || this.isConnecting || this.stopped) return;

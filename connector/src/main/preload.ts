@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('connector', {
   // ── Rooms ─────────────────────────────────────────────────────────────────
   createRoom: (name: string, map: string) =>
     ipcRenderer.invoke('connector:create-room', name, map),
+  uploadMap: (filePath: string) =>
+    ipcRenderer.invoke('connector:upload-map', filePath),
 
   joinRoom: (roomId: string) =>
     ipcRenderer.invoke('connector:join-room', roomId),
