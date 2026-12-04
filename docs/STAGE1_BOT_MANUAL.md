@@ -1,50 +1,66 @@
-# Этап 1: ручной эксперимент с ботом на VPS
+# Запуск бота expbot на VPS (тестовая ветка)
 
 Все команды выполняет владелец. Прод (`/opt/wc3con`, порт 3000, `wc3-server`) не трогаем.
 
 ## 0. Перед началом
 - Не собирать и не обновлять ничего, пока на проде идёт игра.
 - `pm2 list`: запомнить `uptime` и `↺` у `wc3-server`.
-- `swapon --show`: если пусто, создать swap 2 ГБ.
 
-## 1. Обновить тестовый сервер (только wc3-server-test)
+## 1. Обновить тестовый сервер
 ```bash
 cd /opt/wc3con-test && git fetch origin && git checkout test/bot-host && git pull
 npm run build --workspace=server
 pm2 restart wc3-server-test
 curl 127.0.0.1:3001/health
 ```
-Не использовать `deploy.sh`, `pm2 restart all`, `pm2 stop all`, `pm2 delete all` и `pm2 kill`.
 
-## 2. Собрать и настроить бота (Aura)
+## 2. Запустить бота expbot
+Бот — это отдельный процесс, который создаёт LAN-игры Warcraft III по команде от сервера коннектора.
+
 ```bash
-cd /opt && git clone https://github.com/Josko/aura-bot.git aura-test
-cd aura-test && make -j1
+cd /opt/wc3con-test/server
+pm2 start dist/bot/index.js --name expbot --cwd /opt/wc3con-test/server
+pm2 save
+pm2 logs expbot --lines 20
+curl 127.0.0.1:6120/health
 ```
-В `aura.cfg` проверить по комментариям в самом файле (названия ключей зависят от версии):
-- порт игры (TCP) не должен совпадать с 3000/3001;
-- каталог с War3-файлами (нужна версия 1.26);
-- LAN-вещание только на localhost; порт бота наружу не открывать (`ufw` не трогать).
 
-Положить карту в каталог карт бота и запустить бота (в `screen`/`tmux`, не через pm2 restart all).
+Если порты 6112 (UDP) или 6113 (TCP) заняты, задать переменные окружения:
+```bash
+pm2 delete expbot
+pm2 start dist/bot/index.js --name expbot --cwd /opt/wc3con-test/server \
+  -- BOT_UDP_PORT=6115 BOT_TCP_PORT=6116
+pm2 save
+```
+И обновить `/opt/wc3con-test/server/.env`:
+```
+BOT_UDP_PORT=6115
+BOT_TCP_PORT=6116
+```
 
-## 3. Проверка бота
-- В консоли бота создать игру на нужной карте (`!pub <карта>` или `!priv <карта>`).
-- Проверить, что бот отвечает на UDP SEARCHGAME на 127.0.0.1:6112. Если порт другой, задать его в переменной окружения `BOT_UDP_PORT` для `wc3-server-test`.
+## 3. Игра
+- Игрок запускает `WC3-Connector-TEST.exe`, входит, создаёт лобби и выбирает карту.
+- Бот автоматически создаёт LAN-игру в Warcraft III (эмулирует хост).
+- Остальные игроки заходят в комнату, как обычно.
+- Игра появляется в Warcraft III → Локальная сеть.
+- В игровом чате любой игрок может написать `!s` → бот стартует карту моментально.
+- Играть не меньше 10 минут, сравнить пинг с режимом «хост».
 
-## 4. Игра
-- Каждый игрок запускает `WC3-Connector-TEST.exe`, входит и жмёт «Создать комнату» с режимом «бот».
-- Остальные заходят в эту комнату, как обычно.
-- Игра появляется в Warcraft III → Локальная сеть. Играть не меньше 10 минут.
-
-## 5. Что прислать мне
+## 4. Что прислать мне
 - `pm2 list` до и после;
-- `pm2 logs wc3-server-test --lines 100 --nostream`;
+- `pm2 logs expbot --lines 50 --nostream`;
+- `pm2 logs wc3-server-test --lines 50 --nostream`;
 - пинг в игре у каждого игрока, сравнение с режимом «хост».
 
 ## Откат
 ```bash
+pm2 delete expbot && pm2 save
 git -C /opt/wc3con-test checkout <прежний_коммит>
 npm run build --workspace=server
 pm2 restart wc3-server-test
 ```
+
+## Важно
+- Порты бота (6112 UDP, 6113 TCP) слушают только `127.0.0.1` — наружу их не открывать (`ufw` не трогать).
+- Не использовать `deploy.sh`, `pm2 restart all`, `pm2 stop all`, `pm2 delete all`, `pm2 kill`.
+

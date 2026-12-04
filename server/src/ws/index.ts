@@ -9,7 +9,7 @@ import {
   getClientsInRoom, getConnectedClientsInRoom, clients, rooms, roomGameInfo,
   roomChat, roomChatJoinedAt, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH,
 } from '../game/rooms.js';
-import { BotTunnel, queryBotGameInfo, gameInfoPort } from '../game/bot-tunnel.js';
+import { BotTunnel } from '../game/bot-tunnel.js';
 
 const PROTOCOL_VERSION = 2;
 const RECONNECT_GRACE_MS = 180_000;
@@ -87,7 +87,42 @@ export function setupWebSocketServer(app: FastifyInstance) {
       if (member?.connected && member.room_id === roomId) sendBinaryTunnel(member.ws, BIN_OP_CLOSE, conn, 0);
     },
   });
+  const BOT_HTTP = process.env.BOT_HTTP_URL || 'http://127.0.0.1:6120';
+  const BOT_UDP_PORT = Number(process.env.BOT_UDP_PORT ?? 6112);
+  const BOT_TCP_PORT = Number(process.env.BOT_TCP_PORT ?? 6113);
   const botPollers = new Map<string, ReturnType<typeof setInterval>>();
+
+  async function callBotHttp(method: string, path: string, body?: any): Promise<any> {
+    const res = await fetch(`${BOT_HTTP}${path}`, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) throw new Error(`Bot HTTP ${method} ${path} failed: ${res.status}`);
+    return res.json();
+  }
+
+  async function queryBotGameInfo(timeoutMs = 1500): Promise<Buffer | null> {
+    return new Promise((resolve) => {
+      const dgram = require('dgram');
+      const sock = dgram.createSocket('udp4');
+      let done = false;
+      const finish = (result: Buffer | null) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { sock.close(); } catch {}
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      sock.on('error', () => finish(null));
+      sock.on('message', (msg: Buffer) => {
+        if (msg.length >= 42 && msg[0] === 0xf7 && msg[1] === 0x30 && msg.readUInt16LE(2) === msg.length) finish(Buffer.from(msg));
+      });
+      const SEARCHGAME = Buffer.from([0xf7, 0x2f, 0x10, 0x00, 0x50, 0x58, 0x33, 0x57, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+      sock.send(SEARCHGAME, BOT_UDP_PORT, '127.0.0.1', (err: any) => { if (err) finish(null); });
+    });
+  }
 
   function stopBotPoll(roomId: string): void {
     const timer = botPollers.get(roomId);
@@ -95,8 +130,21 @@ export function setupWebSocketServer(app: FastifyInstance) {
     botPollers.delete(roomId);
   }
 
-  function startBotPoll(roomId: string): void {
+  async function startBotPoll(roomId: string, mapName: string): Promise<void> {
     stopBotPoll(roomId);
+    const room = rooms.get(roomId);
+    if (!room) return;
+    try {
+      await callBotHttp('POST', '/create', {
+        name: room.name,
+        mapPath: `Maps\\Download\\${mapName}`,
+        mapName,
+        maxPlayers: room.max_players,
+      });
+    } catch (err) {
+      app.log.error({ err }, 'Failed to create bot game');
+      return;
+    }
     let busy = false;
     const tick = async () => {
       if (busy) return;
@@ -115,7 +163,7 @@ export function setupWebSocketServer(app: FastifyInstance) {
           }
           return;
         }
-        botTunnel.setPort(roomId, gameInfoPort(packet));
+        botTunnel.setPort(roomId, packet.readUInt16LE(packet.length - 2));
         const encoded = packet.toString('base64');
         roomGameInfo.set(roomId, encoded);
         room.game_info_updated_at = Date.now();
@@ -195,9 +243,13 @@ export function setupWebSocketServer(app: FastifyInstance) {
     for (const member of clients.values()) if (member.connected) send(member.ws, message);
   }
 
-  function closeRoomAndNotify(roomId: string, reason: string): void {
+  async function closeRoomAndNotify(roomId: string, reason: string): Promise<void> {
     stopBotPoll(roomId);
     botTunnel.closeRoom(roomId);
+    const room = rooms.get(roomId);
+    if (room?.mode === 'bot') {
+      try { await callBotHttp('POST', '/close', {}); } catch {}
+    }
     const members = getClientsInRoom(roomId);
     for (const member of members) {
       if (!member.connected) {
@@ -424,7 +476,7 @@ export function setupWebSocketServer(app: FastifyInstance) {
         if (!roomChatJoinedAt.has(room.id)) roomChatJoinedAt.set(room.id, new Map());
         roomChatJoinedAt.get(room.id)!.set(currentClient.user_id, room.created_at);
         send(ws, { type: WSMessageType.ROOM_CREATED, payload: room });
-        if (mode === 'bot') startBotPoll(room.id);
+        if (mode === 'bot') void startBotPoll(room.id, payload.map.trim());
         broadcastRoomList();
         break;
       }

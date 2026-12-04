@@ -642,13 +642,12 @@ ipcMain.handle('connector:reset-password', async (_e, email: string, code: strin
   }
 });
 
-ipcMain.handle('connector:create-room', async (_e, name: string, map: string, mode?: string) => {
+ipcMain.handle('connector:create-room', async (_e, name: string, map: string) => {
   if (!wsClient?.isConnected()) {
     return { success: false, error: 'Not connected to server' };
   }
   // name/map — только подпись в списке комнат; реальную игру хост создаёт в самом WC3
-  const roomMode = mode === 'bot' || process.env.WC3_BOT_MODE === '1' ? 'bot' : 'host';
-  const sent = wsClient.createRoom(name, map, 12, roomMode);
+  const sent = wsClient.createRoom(name, map, 12, 'bot');
   return sent ? { success: true } : { success: false, error: 'Relay authentication is not complete yet' };
 });
 
