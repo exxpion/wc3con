@@ -7,7 +7,7 @@ export declare const roomChatJoinedAt: Map<string, Map<number, number>>;
 export declare const CHAT_MAX_MESSAGES = 50;
 export declare const CHAT_MAX_LENGTH = 512;
 export declare function generateRoomId(): string;
-export declare function createRoom(name: string, map: string, hostUserId: number, maxPlayers?: number): GameRoom;
+export declare function createRoom(name: string, map: string, hostUserId: number, maxPlayers?: number, mode?: 'host' | 'bot'): GameRoom;
 export declare function joinRoom(roomId: string): GameRoom | null;
 export declare function leaveRoom(roomId: string, userId: number): void;
 export declare function closeRoom(roomId: string): void;

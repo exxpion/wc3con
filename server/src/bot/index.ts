@@ -1,31 +1,33 @@
 import Fastify from 'fastify';
 import { ExpBot } from './expbot.js';
-import { ensureMapsDir } from './map-parser.js';
+import { ensureMapsDir } from './map.js';
 
 const HTTP_PORT = Number(process.env.BOT_HTTP_PORT ?? 6120);
 const bot = new ExpBot();
 
 const app = Fastify({ logger: true });
 
-app.post<{ Body: { name: string; mapPath: string; mapName: string; maxPlayers?: number } }>('/create', async (req, reply) => {
-  const { name, mapPath, mapName, maxPlayers } = req.body;
-  if (!name || !mapPath || !mapName) return reply.code(400).send({ error: 'name, mapPath, mapName required' });
-  bot.createGame(name, mapPath, mapName, maxPlayers ?? 12);
-  return { success: true };
+app.post<{ Body: { name: string; mapFile: string } }>('/create', async (req, reply) => {
+  const { name, mapFile } = req.body ?? ({} as any);
+  if (typeof name !== 'string' || !name || typeof mapFile !== 'string' || !mapFile) {
+    return reply.code(400).send({ error: 'name and mapFile required' });
+  }
+  try {
+    const info = await bot.createGame(name.slice(0, 31), mapFile);
+    return { success: true, ...info };
+  } catch (err) {
+    app.log.warn({ err }, 'create game failed');
+    return reply.code(422).send({ error: (err as Error).message });
+  }
 });
 
-app.post('/close', async (req, reply) => {
+app.post('/close', async () => {
   bot.closeGame();
   return { success: true };
 });
 
-app.get('/status', async (req, reply) => {
-  return bot.getStatus();
-});
-
-app.get('/health', async (req, reply) => {
-  return { status: 'ok' };
-});
+app.get('/status', async () => bot.getStatus());
+app.get('/health', async () => ({ status: 'ok' }));
 
 async function start() {
   try {
@@ -39,16 +41,8 @@ async function start() {
   }
 }
 
-process.on('SIGTERM', () => {
-  bot.stop();
-  app.close();
-  process.exit(0);
-});
-
-process.on('SIGINT', () => {
-  bot.stop();
-  app.close();
-  process.exit(0);
-});
+const shutdown = () => { bot.stop(); app.close(); process.exit(0); };
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 start();

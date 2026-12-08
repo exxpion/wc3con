@@ -384,10 +384,11 @@
       return;
     }
     
-    selectedMapPath = uploadResult.filename; // filename on server
-    document.getElementById('mapName').value = uploadResult.name || uploadResult.filename;
-    localStorage.setItem('wc3MapPath', result.path);
-    showToast(`Карта загружена: ${uploadResult.name || uploadResult.filename}`, true);
+    selectedMapPath = uploadResult.filename; // file name on the server
+    const title = String(uploadResult.title || uploadResult.filename).replace(/\|c[0-9a-fA-F]{8}|\|r/g, '');
+    document.getElementById('mapName').value = uploadResult.filename;
+    localStorage.setItem('wc3MapFile', uploadResult.filename);
+    showToast(uploadResult.reused ? `Карта уже на сервере: ${uploadResult.filename}` : `Карта загружена: ${title}`, true);
   }
 
   async function doCreateRoom() {
@@ -497,10 +498,10 @@
   window.addEventListener('DOMContentLoaded', () => {
     const savedPath = localStorage.getItem('wc3Path');
     if (savedPath) document.getElementById('wc3Path').value = savedPath;
-    const savedMapPath = localStorage.getItem('wc3MapPath');
-    if (savedMapPath) {
-      selectedMapPath = savedMapPath;
-      document.getElementById('mapName').value = savedMapPath.split(/[\\/]/).pop();
+    const savedMapFile = localStorage.getItem('wc3MapFile');
+    if (savedMapFile) {
+      selectedMapPath = savedMapFile;
+      document.getElementById('mapName').value = savedMapFile;
     }
   });
 

@@ -11,11 +11,11 @@ export const CHAT_MAX_LENGTH = 512;
 export function generateRoomId() {
     return randomBytes(8).toString('hex');
 }
-export function createRoom(name, map, hostUserId, maxPlayers = 12) {
+export function createRoom(name, map, hostUserId, maxPlayers = 12, mode = 'host') {
     const room = {
         id: generateRoomId(), name, map, host_user_id: hostUserId,
         max_players: maxPlayers, current_players: 1, created_at: Date.now(),
-        status: 'waiting', game_session_status: 'not_created',
+        status: 'waiting', game_session_status: 'not_created', mode,
     };
     rooms.set(room.id, room);
     return room;
@@ -31,7 +31,7 @@ export function leaveRoom(roomId, userId) {
     const room = rooms.get(roomId);
     if (!room)
         return;
-    if (room.host_user_id === userId) {
+    if (room.host_user_id === userId && room.mode !== 'bot') {
         closeRoom(roomId);
         return;
     }

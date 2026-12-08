@@ -1,71 +1,54 @@
-import { FastifyInstance, FastifyRequest } from 'fastify';
-import { MultipartFile } from '@fastify/multipart';
+import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createWriteStream } from 'fs';
+import { rename, rm, readdir } from 'fs/promises';
 import { pipeline } from 'stream/promises';
-import path from 'path';
-import { ensureMapsDir, getMapPath, parseMapInfo } from '../bot/map-parser.js';
+import { ensureMapsDir, loadMapFile, mapExists, mapFilePath, safeMapName, MAPS_DIR, MAP_NAME_MAX } from '../bot/map.js';
+
+export const MAX_MAP_BYTES = 128 * 1024 * 1024;
+
+async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
+  try {
+    await req.jwtVerify();
+  } catch {
+    return reply.code(401).send({ error: 'Unauthorized' });
+  }
+}
 
 export async function setupMapRoutes(app: FastifyInstance) {
   await ensureMapsDir();
 
-  app.post('/api/maps/upload', {
-    preHandler: async (req, reply) => {
-      try {
-        const token = req.headers.authorization?.replace('Bearer ', '');
-        if (!token) throw new Error('No token');
-        await app.jwt.verify(token);
-      } catch {
-        reply.code(401).send({ error: 'Unauthorized' });
-      }
-    },
-  }, async (req: FastifyRequest, reply) => {
-    const data: MultipartFile | undefined = await (req as any).file();
-    if (!data) return reply.code(400).send({ error: 'No file uploaded' });
-    
-    const filename = data.filename;
-    if (!filename.match(/\.(w3x|w3m)$/i)) {
-      return reply.code(400).send({ error: 'Only .w3x and .w3m files allowed' });
-    }
+  app.get<{ Querystring: { name?: string; size?: string } }>('/api/maps/check', { preHandler: requireAuth }, async (req, reply) => {
+    const name = safeMapName(String(req.query.name ?? ''));
+    const size = Number(req.query.size);
+    if (!name) return reply.code(400).send({ error: `Недопустимое имя карты: до ${MAP_NAME_MAX} символов, латиница/цифры, .w3x или .w3m` });
+    return { exists: await mapExists(name, Number.isFinite(size) ? size : undefined), filename: name };
+  });
 
-    const safeName = path.basename(filename);
-    const mapPath = getMapPath(safeName);
-    
+  app.post('/api/maps/upload', { preHandler: requireAuth }, async (req, reply) => {
+    const file = await (req as any).file({ limits: { fileSize: MAX_MAP_BYTES } });
+    if (!file) return reply.code(400).send({ error: 'Файл не передан' });
+    const name = safeMapName(file.filename);
+    if (!name) {
+      file.file.resume();
+      return reply.code(400).send({ error: `Недопустимое имя карты: до ${MAP_NAME_MAX} символов, латиница/цифры, .w3x или .w3m` });
+    }
+    const tmp = mapFilePath(`${name}.part`);
     try {
-      await pipeline(data.file, createWriteStream(mapPath));
-      const info = await parseMapInfo(mapPath);
-      if (!info) return reply.code(400).send({ error: 'Invalid map file' });
-      
-      return {
-        success: true,
-        filename: safeName,
-        name: info.name,
-        author: info.author,
-        players: info.players,
-      };
-    } catch (err: any) {
-      app.log.error({ err }, 'Map upload failed');
-      return reply.code(500).send({ error: 'Upload failed' });
+      await pipeline(file.file, createWriteStream(tmp));
+      if (file.file.truncated) throw new Error(`Карта больше ${MAX_MAP_BYTES / 1024 / 1024} МБ`);
+      const map = await loadMapFile(tmp, name);
+      await rename(tmp, mapFilePath(name));
+      app.log.info({ name, size: map.data.length }, 'map uploaded');
+      return { success: true, filename: name, title: map.title, players: map.slots.length, size: map.data.length };
+    } catch (err) {
+      await rm(tmp, { force: true });
+      app.log.warn({ err, name }, 'map upload rejected');
+      return reply.code(422).send({ error: (err as Error).message });
     }
   });
 
-  app.get('/api/maps/list', {
-    preHandler: async (req, reply) => {
-      try {
-        const token = req.headers.authorization?.replace('Bearer ', '');
-        if (!token) throw new Error('No token');
-        await app.jwt.verify(token);
-      } catch {
-        reply.code(401).send({ error: 'Unauthorized' });
-      }
-    },
-  }, async (req, reply) => {
-    const { readdir } = await import('fs/promises');
-    try {
-      const files = await readdir(getMapPath(''));
-      const maps = files.filter((f) => /\.(w3x|w3m)$/i.test(f));
-      return { maps };
-    } catch {
-      return { maps: [] };
-    }
+  app.get('/api/maps/list', { preHandler: requireAuth }, async () => {
+    const files = await readdir(MAPS_DIR).catch(() => [] as string[]);
+    return { maps: files.filter((f) => /\.(w3x|w3m)$/i.test(f)) };
   });
 }

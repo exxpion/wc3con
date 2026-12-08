@@ -46,7 +46,7 @@ async function start() {
   try {
     await app.register(cors, { origin: true, credentials: true });
     await app.register(jwt, { secret: jwtSecret });
-    await app.register(multipart, { limits: { fileSize: 10 * 1024 * 1024 } });
+    await app.register(multipart, { limits: { fileSize: 128 * 1024 * 1024 } });
 
     setupAuthRoutes(app);
     await setupMapRoutes(app);

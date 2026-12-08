@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { FastifyInstance } from 'fastify';
 import { IncomingMessage } from 'http';
+import dgram from 'dgram';
 import {
   WSMessage, WSMessageType, ConnectedClient, AuthPayload,
 } from '../types/index.js';
@@ -97,14 +98,21 @@ export function setupWebSocketServer(app: FastifyInstance) {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) throw new Error(`Bot HTTP ${method} ${path} failed: ${res.status}`);
-    return res.json();
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || `Bot HTTP ${method} ${path} failed: ${res.status}`);
+    return data;
+  }
+
+  function closeBotGameIfIdle(): void {
+    // the bot hosts one game at a time: never close it if another bot room already took over
+    if ([...rooms.values()].some((r) => r.mode === 'bot')) return;
+    callBotHttp('POST', '/close', {}).catch(() => {});
   }
 
   async function queryBotGameInfo(timeoutMs = 1500): Promise<Buffer | null> {
     return new Promise((resolve) => {
-      const dgram = require('dgram');
       const sock = dgram.createSocket('udp4');
       let done = false;
       const finish = (result: Buffer | null) => {
@@ -135,14 +143,12 @@ export function setupWebSocketServer(app: FastifyInstance) {
     const room = rooms.get(roomId);
     if (!room) return;
     try {
-      await callBotHttp('POST', '/create', {
-        name: room.name,
-        mapPath: mapName,
-        mapName,
-        maxPlayers: room.max_players,
-      });
+      await callBotHttp('POST', '/create', { name: room.name, mapFile: mapName });
     } catch (err) {
       app.log.error({ err }, 'Failed to create bot game');
+      const creator = clients.get(room.host_user_id);
+      if (creator?.ws) sendError(creator.ws, `Бот не смог создать игру: ${(err as Error).message}`);
+      closeRoomAndNotify(roomId, 'bot_error');
       return;
     }
     let busy = false;
@@ -150,7 +156,7 @@ export function setupWebSocketServer(app: FastifyInstance) {
       if (busy) return;
       busy = true;
       try {
-        if (!rooms.has(roomId)) { stopBotPoll(roomId); botTunnel.closeRoom(roomId); return; }
+        if (!rooms.has(roomId)) { stopBotPoll(roomId); botTunnel.closeRoom(roomId); closeBotGameIfIdle(); return; }
         const packet = await queryBotGameInfo();
         const room = rooms.get(roomId);
         if (!room) { stopBotPoll(roomId); botTunnel.closeRoom(roomId); return; }
@@ -243,13 +249,10 @@ export function setupWebSocketServer(app: FastifyInstance) {
     for (const member of clients.values()) if (member.connected) send(member.ws, message);
   }
 
-  async function closeRoomAndNotify(roomId: string, reason: string): Promise<void> {
+  function closeRoomAndNotify(roomId: string, reason: string): void {
     stopBotPoll(roomId);
     botTunnel.closeRoom(roomId);
-    const room = rooms.get(roomId);
-    if (room?.mode === 'bot') {
-      try { await callBotHttp('POST', '/close', {}); } catch {}
-    }
+    const wasBotRoom = rooms.get(roomId)?.mode === 'bot';
     const members = getClientsInRoom(roomId);
     for (const member of members) {
       if (!member.connected) {
@@ -264,6 +267,7 @@ export function setupWebSocketServer(app: FastifyInstance) {
       send(member.ws, { type: WSMessageType.ROOM_CLOSED, payload: { roomId, reason } });
     }
     closeRoom(roomId);
+    if (wasBotRoom) closeBotGameIfIdle();
     broadcastRoomList();
   }
 

@@ -34,7 +34,8 @@ const GAME_END_TIMEOUT_MS = 15_000; // 15 сек без GAMEINFO = игра за
 // загрузиться. Чтобы вернуть функцию, поставьте true.
 const AUTO_CLOSE_ON_GAMEINFO_TIMEOUT = false;
 
-const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://185.125.101.19:3001';
+// По умолчанию для тестового режима используем локальный сервер
+const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://127.0.0.1:3001';
 const SERVER_URL = process.env.WC3_SERVER_WS_URL || API_URL.replace(/^http/, 'ws') + '/ws';
 // Порт самого Warcraft III. Коннектор его НЕ занимает — он только обращается к WC3 по этому порту.
 const WC3_PORT = 6112;
@@ -652,18 +653,22 @@ ipcMain.handle('connector:create-room', async (_e, name: string, map: string) =>
 
 ipcMain.handle('connector:upload-map', async (_e, filePath: string) => {
   const fs = require('fs');
-  const FormData = require('form-data');
   if (!wsClient?.isConnected()) {
     return { success: false, error: 'Not connected to server' };
   }
   try {
+    const name = path.basename(filePath);
+    const size = fs.statSync(filePath).size;
+    const auth = { Authorization: `Bearer ${wsClient.getToken()}` };
+    // The server keeps uploaded maps: skip the upload if the same file is already there
+    const checkRes = await fetch(`${API_URL}/api/maps/check?name=${encodeURIComponent(name)}&size=${size}`, { headers: auth });
+    const check: any = await checkRes.json();
+    if (!checkRes.ok) return { success: false, error: check.error || 'Map check failed' };
+    if (check.exists) return { success: true, filename: check.filename, reused: true };
+
     const form = new FormData();
-    form.append('file', fs.createReadStream(filePath));
-    const res = await fetch(`${API_URL}/api/maps/upload`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${wsClient.getToken()}` },
-      body: form,
-    });
+    form.append('file', new Blob([fs.readFileSync(filePath)]), name);
+    const res = await fetch(`${API_URL}/api/maps/upload`, { method: 'POST', headers: auth, body: form });
     const data: any = await res.json();
     if (!res.ok) return { success: false, error: data.error || 'Upload failed' };
     return { success: true, ...data };

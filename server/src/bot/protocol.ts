@@ -1,181 +1,295 @@
-/** Warcraft III 1.26 W3GS LAN protocol constants and packet builders */
+/**
+ * Warcraft III 1.26 W3GS protocol. Ported from GHost++ (Apache License 2.0,
+ * https://github.com/uakfdotb/ghostpp): gameprotocol.cpp/h, gameslot.cpp, util.cpp.
+ */
 
 export const W3GS_HEADER = 0xf7;
-export const W3GS_PING_FROM_HOST = 0x01;
-export const W3GS_SLOTINFOJOIN = 0x04;
-export const W3GS_REJECTJOIN = 0x05;
-export const W3GS_PLAYERINFO = 0x06;
-export const W3GS_PLAYERLEAVE_OTHERS = 0x07;
-export const W3GS_GAMELOADED_SELF = 0x08;
-export const W3GS_GAMELOADED_OTHERS = 0x09;
-export const W3GS_SLOTINFO = 0x09;
-export const W3GS_COUNTDOWN_START = 0x0a;
-export const W3GS_COUNTDOWN_END = 0x0b;
-export const W3GS_INCOMING_ACTION = 0x0c;
-export const W3GS_CHAT_FROM_HOST = 0x0f;
-export const W3GS_LEAVEGAME = 0x1b;
-export const W3GS_REQJOIN = 0x1e;
-export const W3GS_LEAVEREQ = 0x21;
-export const W3GS_GAMELOADED_REQ = 0x23;
-export const W3GS_OUTGOING_ACTION = 0x26;
-export const W3GS_OUTGOING_KEEPALIVE = 0x27;
-export const W3GS_CHAT_TO_HOST = 0x28;
-export const W3GS_SEARCHGAME = 0x2f;
-export const W3GS_GAMEINFO = 0x30;
-export const W3GS_CREATEGAME = 0x31;
-export const W3GS_MAPCHECK = 0x3d;
-export const W3GS_STARTDOWNLOAD = 0x3f;
-export const W3GS_MAPSIZE = 0x42;
-export const W3GS_MAPPART = 0x43;
-export const W3GS_INCOMING_ACTION2 = 0x48;
-export const W3GS_PONG_TO_HOST = 0x46;
 
-export const GAME_PRIVATE = 0x01;
-export const GAME_FULL = 0x02;
-export const GAME_STARTED = 0x04;
+export const Pid = {
+  PING_FROM_HOST: 1,
+  SLOTINFOJOIN: 4,
+  REJECTJOIN: 5,
+  PLAYERINFO: 6,
+  PLAYERLEAVE_OTHERS: 7,
+  GAMELOADED_OTHERS: 8,
+  SLOTINFO: 9,
+  COUNTDOWN_START: 10,
+  COUNTDOWN_END: 11,
+  INCOMING_ACTION: 12,
+  CHAT_FROM_HOST: 15,
+  REQJOIN: 30,
+  LEAVEGAME: 33,
+  GAMELOADED_SELF: 35,
+  OUTGOING_ACTION: 38,
+  OUTGOING_KEEPALIVE: 39,
+  CHAT_TO_HOST: 40,
+  DROPREQ: 41,
+  SEARCHGAME: 47,
+  GAMEINFO: 48,
+  MAPCHECK: 61,
+  STARTDOWNLOAD: 63,
+  MAPSIZE: 66,
+  MAPPART: 67,
+  MAPPARTOK: 68,
+  PONG_TO_HOST: 70,
+  INCOMING_ACTION2: 72,
+} as const;
 
-export const SLOT_OPEN = 0x00;
-export const SLOT_CLOSED = 0x01;
-export const SLOT_OCCUPIED = 0x02;
+export const RejectJoin = { FULL: 9, STARTED: 10, WRONGPASSWORD: 27 } as const;
+export const PlayerLeave = { DISCONNECT: 1, LOST: 7, LOBBY: 13 } as const;
 
-export const SLOT_STATUS_EMPTY = 0x00;
-export const SLOT_STATUS_OCCUPIED = 0x02;
+export const SlotStatus = { OPEN: 0, CLOSED: 1, OCCUPIED: 2 } as const;
+export const SlotRace = { HUMAN: 1, ORC: 2, NIGHTELF: 4, UNDEAD: 8, RANDOM: 32, SELECTABLE: 64 } as const;
 
-export const WC3_VERSION = 26;
-export const PRODUCT_TFT = Buffer.from('PX3W', 'ascii');
+export const MAX_SLOTS = 12;
+export const WAR3_VERSION = 26;
+const PRODUCT_TFT = Buffer.from([80, 88, 51, 87]); // "PX3W"
 
-export interface GameInfo {
-  gameId: number;
-  name: string;
+export interface Slot {
+  pid: number;
+  downloadStatus: number;
+  status: number;
+  computer: number;
+  team: number;
+  colour: number;
+  race: number;
+  computerType: number;
+  handicap: number;
+}
+
+export function newSlot(partial: Partial<Slot> = {}): Slot {
+  return {
+    pid: 0, downloadStatus: 255, status: SlotStatus.OPEN, computer: 0, team: 0,
+    colour: 1, race: SlotRace.RANDOM, computerType: 1, handicap: 100, ...partial,
+  };
+}
+
+export function slotBytes(s: Slot): Buffer {
+  return Buffer.from([s.pid, s.downloadStatus, s.status, s.computer, s.team, s.colour, s.race, s.computerType, s.handicap]);
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────
+
+export function u16(n: number): Buffer { const b = Buffer.alloc(2); b.writeUInt16LE(n & 0xffff, 0); return b; }
+export function u32(n: number): Buffer { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0, 0); return b; }
+export function cstr(s: string): Buffer { return Buffer.concat([Buffer.from(s, 'utf8'), Buffer.from([0])]); }
+
+function packet(type: number, ...parts: Buffer[]): Buffer {
+  const body = Buffer.concat(parts);
+  const head = Buffer.from([W3GS_HEADER, type, 0, 0]);
+  head.writeUInt16LE(4 + body.length, 2);
+  return Buffer.concat([head, body]);
+}
+
+let crcTable: Uint32Array | null = null;
+export function crc32(data: Uint8Array, start = 0, end = data.length): number {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[i] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = start; i < end; i++) crc = crcTable[(crc ^ data[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** GHost++ UTIL_EncodeStatString: removes even bytes so the string has no zeros. */
+export function encodeStatString(data: Buffer): Buffer {
+  let mask = 1;
+  const out: number[] = [];
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] % 2 === 0) out.push(data[i] + 1);
+    else { out.push(data[i]); mask |= 1 << ((i % 7) + 1); }
+    if (i % 7 === 6 || i === data.length - 1) {
+      out.splice(out.length - 1 - (i % 7), 0, mask);
+      mask = 1;
+    }
+  }
+  return Buffer.from(out);
+}
+
+export function decodeStatString(data: Buffer): Buffer {
+  const out: number[] = [];
+  let mask = 0;
+  for (let i = 0; i < data.length; i++) {
+    if (i % 8 === 0) mask = data[i];
+    else out.push((mask & (1 << (i % 8))) === 0 ? data[i] - 1 : data[i]);
+  }
+  return Buffer.from(out);
+}
+
+// ── packets sent by the host ───────────────────────────────────────────────
+
+export interface GameInfoParams {
+  hostCounter: number;
+  entryKey: number;
+  gameName: string;
+  hostName: string;
   mapPath: string;
-  gameFlags: number;
-  slotsTotal: number;
-  slotsUsed: number;
+  mapGameFlags: number;
+  mapWidth: Buffer;
+  mapHeight: Buffer;
+  mapCrc: Buffer;
+  upTimeSec: number;
   port: number;
 }
 
-export function buildGameInfo(info: GameInfo): Buffer {
-  const nameBuf = Buffer.from(info.name, 'utf8');
-  const mapBuf = Buffer.from(info.mapPath, 'utf8');
-  const statString = Buffer.alloc(13);
-  statString.writeUInt32LE(0, 0); // game settings
-  statString.writeUInt32LE(info.slotsTotal, 4);
-  statString.writeUInt32LE(0, 8); // unused
-  statString[12] = 0;
-
-  const fixedTail = Buffer.alloc(22);
-  fixedTail.writeUInt32LE(info.slotsTotal, 0);
-  fixedTail.writeUInt32LE(WC3_VERSION, 4);
-  fixedTail.writeUInt32LE(0x00010003, 8); // unknown1
-  fixedTail.writeUInt32LE(info.slotsUsed, 12);
-  fixedTail.writeUInt32LE(0, 16); // unknown2
-  fixedTail.writeUInt16LE(info.port, 20);
-
-  const totalLen = 4 + 4 + 4 + nameBuf.length + 1 + 1 + statString.length + fixedTail.length;
-  const buf = Buffer.alloc(totalLen);
-  let offset = 0;
-  buf.writeUInt8(W3GS_HEADER, offset++);
-  buf.writeUInt8(W3GS_GAMEINFO, offset++);
-  buf.writeUInt16LE(totalLen, offset); offset += 2;
-  PRODUCT_TFT.copy(buf, offset); offset += 4;
-  buf.writeUInt32LE(WC3_VERSION, offset); offset += 4;
-  buf.writeUInt32LE(info.gameId, offset); offset += 4;
-  nameBuf.copy(buf, offset); offset += nameBuf.length;
-  buf.writeUInt8(0, offset++);
-  buf.writeUInt8(0, offset++); // password null-term
-  statString.copy(buf, offset); offset += statString.length;
-  fixedTail.copy(buf, offset);
-  return buf;
+export function buildGameInfo(p: GameInfoParams): Buffer {
+  const stat = encodeStatString(Buffer.concat([
+    u32(p.mapGameFlags), Buffer.from([0]), p.mapWidth, p.mapHeight, p.mapCrc,
+    cstr(p.mapPath), cstr(p.hostName), Buffer.from([0]),
+  ]));
+  // LAN broadcasts use game type UNKNOWN0 only; slots total/open are always MAX_SLOTS
+  // because Warcraft III assumes the host occupies one slot (see game_base.cpp).
+  return packet(
+    Pid.GAMEINFO, PRODUCT_TFT, u32(WAR3_VERSION), u32(p.hostCounter & 0x0fffffff), u32(p.entryKey),
+    cstr(p.gameName), Buffer.from([0]), stat, Buffer.from([0]),
+    u32(MAX_SLOTS), u32(1), u32(1), u32(MAX_SLOTS), u32(p.upTimeSec), u16(p.port),
+  );
 }
 
-export function buildRejectJoin(reason: number): Buffer {
-  const buf = Buffer.alloc(8);
-  buf.writeUInt8(W3GS_HEADER, 0);
-  buf.writeUInt8(W3GS_REJECTJOIN, 1);
-  buf.writeUInt16LE(8, 2);
-  buf.writeUInt32LE(reason, 4);
-  return buf;
+function encodeSlotInfo(slots: Slot[], randomSeed: number, layoutStyle: number, playerSlots: number): Buffer {
+  return Buffer.concat([
+    Buffer.from([slots.length]), ...slots.map(slotBytes), u32(randomSeed), Buffer.from([layoutStyle, playerSlots]),
+  ]);
 }
 
-export function buildSlotInfo(slots: Array<{ playerId: number; status: number; computer: number; team: number; color: number; race: number; aiStrength: number; handicap: number }>): Buffer {
-  const slotCount = slots.length;
-  const totalLen = 6 + slotCount * 9 + 3;
-  const buf = Buffer.alloc(totalLen);
-  let offset = 0;
-  buf.writeUInt8(W3GS_HEADER, offset++);
-  buf.writeUInt8(W3GS_SLOTINFOJOIN, offset++);
-  buf.writeUInt16LE(totalLen, offset); offset += 2;
-  buf.writeUInt16LE(slotCount, offset); offset += 2;
-  for (const slot of slots) {
-    buf.writeUInt8(slot.playerId, offset++);
-    buf.writeUInt8(0, offset++); // download status
-    buf.writeUInt8(slot.status, offset++);
-    buf.writeUInt8(slot.computer, offset++);
-    buf.writeUInt8(slot.team, offset++);
-    buf.writeUInt8(slot.color, offset++);
-    buf.writeUInt8(slot.race, offset++);
-    buf.writeUInt8(slot.aiStrength, offset++);
-    buf.writeUInt8(slot.handicap, offset++);
+export function buildSlotInfoJoin(
+  pid: number, externalIp: Buffer, slots: Slot[], randomSeed: number, layoutStyle: number, playerSlots: number,
+): Buffer {
+  const info = encodeSlotInfo(slots, randomSeed, layoutStyle, playerSlots);
+  return packet(
+    Pid.SLOTINFOJOIN, u16(info.length), info, Buffer.from([pid, 2, 0, 0, 0]), externalIp, u32(0), u32(0),
+  );
+}
+
+export function buildSlotInfo(slots: Slot[], randomSeed: number, layoutStyle: number, playerSlots: number): Buffer {
+  const info = encodeSlotInfo(slots, randomSeed, layoutStyle, playerSlots);
+  return packet(Pid.SLOTINFO, u16(info.length), info);
+}
+
+export function buildRejectJoin(reason: number): Buffer { return packet(Pid.REJECTJOIN, u32(reason)); }
+
+const BLANK_IP = Buffer.alloc(4);
+export function buildPlayerInfo(pid: number, name: string): Buffer {
+  return packet(
+    Pid.PLAYERINFO, u32(2), Buffer.from([pid]), cstr(name), Buffer.from([1, 0, 2, 0, 0, 0]), BLANK_IP,
+    u32(0), u32(0), Buffer.from([2, 0, 0, 0]), BLANK_IP, u32(0), u32(0),
+  );
+}
+
+export function buildPlayerLeave(pid: number, reason: number): Buffer {
+  return packet(Pid.PLAYERLEAVE_OTHERS, Buffer.from([pid]), u32(reason));
+}
+
+export function buildGameLoadedOthers(pid: number): Buffer { return packet(Pid.GAMELOADED_OTHERS, Buffer.from([pid])); }
+export function buildCountdownStart(): Buffer { return packet(Pid.COUNTDOWN_START); }
+export function buildCountdownEnd(): Buffer { return packet(Pid.COUNTDOWN_END); }
+export function buildPingFromHost(ticks: number): Buffer { return packet(Pid.PING_FROM_HOST, u32(ticks)); }
+
+export function buildChatFromHost(fromPid: number, toPids: number[], flag: number, extra: Buffer, message: string): Buffer {
+  return packet(
+    Pid.CHAT_FROM_HOST, Buffer.from([toPids.length, ...toPids, fromPid, flag]), extra, cstr(message),
+  );
+}
+
+export interface IncomingAction { pid: number; action: Buffer }
+
+function actionsSubpacket(actions: IncomingAction[]): Buffer {
+  const sub = Buffer.concat(actions.map((a) => Buffer.concat([Buffer.from([a.pid]), u16(a.action.length), a.action])));
+  return Buffer.concat([u16(crc32(sub) & 0xffff), sub]);
+}
+
+export function buildIncomingAction(actions: IncomingAction[], sendInterval: number): Buffer {
+  return packet(Pid.INCOMING_ACTION, u16(sendInterval), actions.length ? actionsSubpacket(actions) : Buffer.alloc(0));
+}
+
+export function buildIncomingAction2(actions: IncomingAction[]): Buffer {
+  return packet(Pid.INCOMING_ACTION2, u16(0), actions.length ? actionsSubpacket(actions) : Buffer.alloc(0));
+}
+
+export function buildMapCheck(mapPath: string, size: Buffer, info: Buffer, crc: Buffer, sha1: Buffer): Buffer {
+  return packet(Pid.MAPCHECK, u32(1), cstr(mapPath), size, info, crc, sha1);
+}
+
+export function buildStartDownload(fromPid: number): Buffer { return packet(Pid.STARTDOWNLOAD, u32(1), Buffer.from([fromPid])); }
+
+export const MAP_PART_SIZE = 1442;
+export function buildMapPart(fromPid: number, toPid: number, start: number, mapData: Buffer): Buffer {
+  const end = Math.min(start + MAP_PART_SIZE, mapData.length);
+  return packet(
+    Pid.MAPPART, Buffer.from([toPid, fromPid]), u32(1), u32(start), u32(crc32(mapData, start, end)), mapData.subarray(start, end),
+  );
+}
+
+// ── packets received from clients ──────────────────────────────────────────
+
+export function validateLength(data: Buffer): boolean {
+  return data.length >= 4 && data.readUInt16LE(2) === data.length;
+}
+
+export interface JoinRequest { hostCounter: number; entryKey: number; name: string }
+
+export function parseReqJoin(data: Buffer): JoinRequest | null {
+  if (!validateLength(data) || data.length < 20) return null;
+  const nameEnd = data.indexOf(0, 19);
+  if (nameEnd < 0 || nameEnd === 19 || data.length < nameEnd - 19 + 30) return null;
+  return { hostCounter: data.readUInt32LE(4), entryKey: data.readUInt32LE(8), name: data.toString('utf8', 19, nameEnd) };
+}
+
+export interface ChatToHost {
+  type: 'message' | 'team' | 'colour' | 'race' | 'handicap';
+  fromPid: number;
+  toPids: number[];
+  flag: number;
+  message: string;
+  extraFlags: Buffer;
+  byte: number;
+}
+
+export function parseChatToHost(data: Buffer): ChatToHost | null {
+  if (!validateLength(data) || data.length < 6) return null;
+  const total = data[4];
+  if (total === 0 || total > MAX_SLOTS * 2 || data.length < 5 + total + 2) return null;
+  let i = 5;
+  const toPids = [...data.subarray(i, i + total)];
+  i += total;
+  const fromPid = data[i];
+  const flag = data[i + 1];
+  i += 2;
+  const base = { fromPid, toPids, flag, message: '', extraFlags: Buffer.alloc(0), byte: 0 };
+  const readStr = (from: number) => {
+    const end = data.indexOf(0, from);
+    return data.toString('utf8', from, end < 0 ? data.length : end);
+  };
+  if (flag === 16 && data.length >= i + 1) return { ...base, type: 'message', message: readStr(i) };
+  if (flag >= 17 && flag <= 20 && data.length >= i + 1) {
+    const type = (['team', 'colour', 'race', 'handicap'] as const)[flag - 17];
+    return { ...base, type, byte: data[i] };
   }
-  buf.writeUInt8(0, offset++); // random seed
-  buf.writeUInt8(0x01, offset++); // slot layout
-  buf.writeUInt8(slotCount, offset++);
-  return buf;
+  if (flag === 32 && data.length >= i + 5) {
+    return { ...base, type: 'message', extraFlags: data.subarray(i, i + 4), message: readStr(i + 4) };
+  }
+  return null;
 }
 
-export function buildCountdownStart(): Buffer {
-  const buf = Buffer.alloc(8);
-  buf.writeUInt8(W3GS_HEADER, 0);
-  buf.writeUInt8(W3GS_COUNTDOWN_START, 1);
-  buf.writeUInt16LE(8, 2);
-  buf.writeUInt32LE(0, 4); // countdown time (0 = instant)
-  return buf;
+export function parseMapSize(data: Buffer): { sizeFlag: number; mapSize: number } | null {
+  if (!validateLength(data) || data.length < 13) return null;
+  return { sizeFlag: data[8], mapSize: data.readUInt32LE(9) };
 }
 
-export function buildGameLoadedSelf(): Buffer {
-  const buf = Buffer.alloc(4);
-  buf.writeUInt8(W3GS_HEADER, 0);
-  buf.writeUInt8(W3GS_GAMELOADED_SELF, 1);
-  buf.writeUInt16LE(4, 2);
-  return buf;
+export function parseMapPartOk(data: Buffer): number {
+  return validateLength(data) && data.length >= 14 ? data.readUInt32LE(10) : 0;
 }
 
-export function buildChatFromHost(fromPlayerId: number, toPlayerIds: number[], message: string): Buffer {
-  const msgBuf = Buffer.from(message, 'utf8');
-  const totalLen = 4 + 1 + 1 + toPlayerIds.length + msgBuf.length + 1;
-  const buf = Buffer.alloc(totalLen);
-  let offset = 0;
-  buf.writeUInt8(W3GS_HEADER, offset++);
-  buf.writeUInt8(W3GS_CHAT_FROM_HOST, offset++);
-  buf.writeUInt16LE(totalLen, offset); offset += 2;
-  buf.writeUInt8(toPlayerIds.length, offset++);
-  for (const id of toPlayerIds) buf.writeUInt8(id, offset++);
-  buf.writeUInt8(fromPlayerId, offset++);
-  msgBuf.copy(buf, offset); offset += msgBuf.length;
-  buf.writeUInt8(0, offset);
-  return buf;
+export function parsePong(data: Buffer): number {
+  return validateLength(data) && data.length >= 8 ? data.readUInt32LE(4) : 1;
 }
 
-export function parseReqJoin(data: Buffer): { hostCounter: number; name: string } | null {
-  if (data.length < 20 || data[0] !== W3GS_HEADER || data[1] !== W3GS_REQJOIN) return null;
-  const hostCounter = data.readUInt32LE(4);
-  const nameStart = 20;
-  const nameEnd = data.indexOf(0, nameStart);
-  if (nameEnd < 0) return null;
-  const name = data.toString('utf8', nameStart, nameEnd);
-  return { hostCounter, name };
-}
-
-export function parseChatToHost(data: Buffer): { fromPlayerId: number; toPlayerIds: number[]; message: string } | null {
-  if (data.length < 6 || data[0] !== W3GS_HEADER || data[1] !== W3GS_CHAT_TO_HOST) return null;
-  const toCount = data.readUInt8(4);
-  if (data.length < 5 + toCount + 2) return null;
-  const toPlayerIds: number[] = [];
-  for (let i = 0; i < toCount; i++) toPlayerIds.push(data.readUInt8(5 + i));
-  const fromPlayerId = data.readUInt8(5 + toCount);
-  const msgStart = 6 + toCount;
-  const msgEnd = data.indexOf(0, msgStart);
-  if (msgEnd < 0) return null;
-  const message = data.toString('utf8', msgStart, msgEnd);
-  return { fromPlayerId, toPlayerIds, message };
+export function parseSearchGame(data: Buffer): boolean {
+  return validateLength(data) && data.length >= 16 && data.readUInt32LE(4) === PRODUCT_TFT.readUInt32LE(0) &&
+    data.readUInt32LE(8) === WAR3_VERSION && data.readUInt32LE(12) === 0;
 }

@@ -1,7 +1,9 @@
 import { WebSocketServer, WebSocket } from 'ws';
+import dgram from 'dgram';
 import { WSMessageType, } from '../types/index.js';
 import { createRoom, joinRoom, leaveRoom, closeRoom, getRoomList, getClientsInRoom, getConnectedClientsInRoom, clients, rooms, roomGameInfo, roomChat, roomChatJoinedAt, CHAT_MAX_MESSAGES, CHAT_MAX_LENGTH, } from '../game/rooms.js';
-const PROTOCOL_VERSION = 1;
+import { BotTunnel } from '../game/bot-tunnel.js';
+const PROTOCOL_VERSION = 2;
 const RECONNECT_GRACE_MS = 180_000;
 const GAMEINFO_MAX_AGE_MS = 9_000;
 const expiredRoomByUser = new Map();
@@ -65,6 +67,139 @@ export function setupWebSocketServer(app) {
         header.writeUInt32LE(userId, 5);
         target.send(data ? Buffer.concat([header, data]) : header);
     }
+    // ── Режим «бот»: TCP-туннель к боту на localhost + опрос GAMEINFO ──
+    const botTunnel = new BotTunnel({
+        onData: (roomId, userId, conn, data) => {
+            const member = clients.get(userId);
+            if (member?.connected && member.room_id === roomId)
+                sendBinaryTunnel(member.ws, BIN_OP_DATA, conn, 0, data);
+        },
+        onClose: (roomId, userId, conn) => {
+            const member = clients.get(userId);
+            if (member?.connected && member.room_id === roomId)
+                sendBinaryTunnel(member.ws, BIN_OP_CLOSE, conn, 0);
+        },
+    });
+    const BOT_HTTP = process.env.BOT_HTTP_URL || 'http://127.0.0.1:6120';
+    const BOT_UDP_PORT = Number(process.env.BOT_UDP_PORT ?? 6112);
+    const BOT_TCP_PORT = Number(process.env.BOT_TCP_PORT ?? 6113);
+    const botPollers = new Map();
+    async function callBotHttp(method, path, body) {
+        const res = await fetch(`${BOT_HTTP}${path}`, {
+            method,
+            headers: body ? { 'Content-Type': 'application/json' } : {},
+            body: body ? JSON.stringify(body) : undefined,
+            signal: AbortSignal.timeout(15_000),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok)
+            throw new Error(data?.error || `Bot HTTP ${method} ${path} failed: ${res.status}`);
+        return data;
+    }
+    function closeBotGameIfIdle() {
+        // the bot hosts one game at a time: never close it if another bot room already took over
+        if ([...rooms.values()].some((r) => r.mode === 'bot'))
+            return;
+        callBotHttp('POST', '/close', {}).catch(() => { });
+    }
+    async function queryBotGameInfo(timeoutMs = 1500) {
+        return new Promise((resolve) => {
+            const sock = dgram.createSocket('udp4');
+            let done = false;
+            const finish = (result) => {
+                if (done)
+                    return;
+                done = true;
+                clearTimeout(timer);
+                try {
+                    sock.close();
+                }
+                catch { }
+                resolve(result);
+            };
+            const timer = setTimeout(() => finish(null), timeoutMs);
+            sock.on('error', () => finish(null));
+            sock.on('message', (msg) => {
+                if (msg.length >= 42 && msg[0] === 0xf7 && msg[1] === 0x30 && msg.readUInt16LE(2) === msg.length)
+                    finish(Buffer.from(msg));
+            });
+            const SEARCHGAME = Buffer.from([0xf7, 0x2f, 0x10, 0x00, 0x50, 0x58, 0x33, 0x57, 0x1a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+            sock.send(SEARCHGAME, BOT_UDP_PORT, '127.0.0.1', (err) => { if (err)
+                finish(null); });
+        });
+    }
+    function stopBotPoll(roomId) {
+        const timer = botPollers.get(roomId);
+        if (timer)
+            clearInterval(timer);
+        botPollers.delete(roomId);
+    }
+    async function startBotPoll(roomId, mapName) {
+        stopBotPoll(roomId);
+        const room = rooms.get(roomId);
+        if (!room)
+            return;
+        try {
+            await callBotHttp('POST', '/create', { name: room.name, mapFile: mapName });
+        }
+        catch (err) {
+            app.log.error({ err }, 'Failed to create bot game');
+            const creator = clients.get(room.host_user_id);
+            if (creator?.ws)
+                sendError(creator.ws, `Бот не смог создать игру: ${err.message}`);
+            closeRoomAndNotify(roomId, 'bot_error');
+            return;
+        }
+        let busy = false;
+        const tick = async () => {
+            if (busy)
+                return;
+            busy = true;
+            try {
+                if (!rooms.has(roomId)) {
+                    stopBotPoll(roomId);
+                    botTunnel.closeRoom(roomId);
+                    closeBotGameIfIdle();
+                    return;
+                }
+                const packet = await queryBotGameInfo();
+                const room = rooms.get(roomId);
+                if (!room) {
+                    stopBotPoll(roomId);
+                    botTunnel.closeRoom(roomId);
+                    return;
+                }
+                if (!packet) {
+                    if (roomGameInfo.has(roomId)) {
+                        roomGameInfo.delete(roomId);
+                        room.game_info_updated_at = undefined;
+                        if (room.game_session_status !== 'relay_paused')
+                            room.game_session_status = 'unavailable';
+                        notifyRoomClients(roomId, { type: WSMessageType.ROOM_GAMEINFO_LOST, payload: { roomId } });
+                    }
+                    return;
+                }
+                botTunnel.setPort(roomId, packet.readUInt16LE(packet.length - 2));
+                const encoded = packet.toString('base64');
+                roomGameInfo.set(roomId, encoded);
+                room.game_info_updated_at = Date.now();
+                if (room.game_session_status !== 'relay_paused') {
+                    room.game_session_status = 'available';
+                    notifyRoomClients(roomId, { type: WSMessageType.ROOM_GAMEINFO, payload: { data: encoded } });
+                }
+            }
+            catch (err) {
+                app.log.warn({ err }, 'Bot GAMEINFO poll failed');
+            }
+            finally {
+                busy = false;
+            }
+        };
+        const timer = setInterval(() => { void tick(); }, 3000);
+        timer.unref?.();
+        botPollers.set(roomId, timer);
+        void tick();
+    }
     function handleBinaryTunnel(ws, buf, currentClient) {
         if (!currentClient.connected || currentClient.ws !== ws)
             return;
@@ -84,6 +219,19 @@ export function setupWebSocketServer(app) {
         const room = rooms.get(roomId);
         if (!room || room.game_session_status === 'relay_paused')
             return;
+        if (room.mode === 'bot') {
+            // Все участники — гости: кадры идут к боту на сервере, userId из кадра игнорируем
+            const uid = currentClient.user_id;
+            if (op === BIN_OP_OPEN)
+                botTunnel.open(roomId, uid, conn);
+            else if (op === BIN_OP_DATA && data)
+                botTunnel.data(roomId, uid, conn, data);
+            else if (op === BIN_OP_CLOSE)
+                botTunnel.close(roomId, uid, conn);
+            else if (op === BIN_OP_CLOSE_ALL)
+                botTunnel.closeUser(roomId, uid);
+            return;
+        }
         if (currentClient.is_host) {
             if (!userId)
                 return;
@@ -121,6 +269,9 @@ export function setupWebSocketServer(app) {
                 send(member.ws, message);
     }
     function closeRoomAndNotify(roomId, reason) {
+        stopBotPoll(roomId);
+        botTunnel.closeRoom(roomId);
+        const wasBotRoom = rooms.get(roomId)?.mode === 'bot';
         const members = getClientsInRoom(roomId);
         for (const member of members) {
             if (!member.connected) {
@@ -136,6 +287,8 @@ export function setupWebSocketServer(app) {
             send(member.ws, { type: WSMessageType.ROOM_CLOSED, payload: { roomId, reason } });
         }
         closeRoom(roomId);
+        if (wasBotRoom)
+            closeBotGameIfIdle();
         broadcastRoomList();
     }
     function maybeResumeRelay(roomId) {
@@ -145,15 +298,14 @@ export function setupWebSocketServer(app) {
         const members = getClientsInRoom(roomId);
         if (members.some((member) => !member.connected))
             return;
-        const infoIsFresh = !!room.game_info_updated_at && Date.now() - room.game_info_updated_at <= GAMEINFO_MAX_AGE_MS;
-        if (!infoIsFresh)
-            roomGameInfo.delete(roomId);
-        room.game_session_status = infoIsFresh ? 'available' : 'unavailable';
+        // Если все подключены, возобновляем трансляцию. Не удаляем информацию об игре,
+        // чтобы лобби не падало во время загрузки карты.
+        room.game_session_status = 'available';
         notifyRoomClients(roomId, {
             type: WSMessageType.GAME_RELAY_RESUMED,
             payload: { roomId, gameSessionStatus: room.game_session_status },
         });
-        const freshGameInfo = infoIsFresh ? roomGameInfo.get(roomId) : undefined;
+        const freshGameInfo = roomGameInfo.get(roomId);
         if (freshGameInfo) {
             for (const guest of getConnectedClientsInRoom(roomId)) {
                 if (!guest.is_host)
@@ -171,11 +323,13 @@ export function setupWebSocketServer(app) {
             member.is_host = false;
             return;
         }
-        if (room.host_user_id === member.user_id) {
+        if (room.mode !== 'bot' && room.host_user_id === member.user_id) {
             closeRoomAndNotify(roomId, intentional ? 'host_left' : 'host_timeout');
             return;
         }
         const username = member.username;
+        if (room.mode === 'bot')
+            botTunnel.closeUser(roomId, member.user_id);
         const host = clients.get(room.host_user_id);
         if (host?.connected && host.room_id === roomId) {
             sendBinaryTunnel(host.ws, BIN_OP_CLOSE_ALL, 0, member.user_id);
@@ -286,8 +440,7 @@ export function setupWebSocketServer(app) {
                     const room = rooms.get(restored.room_id);
                     if (room) {
                         const info = roomGameInfo.get(room.id);
-                        const freshInfo = info && room.game_info_updated_at && Date.now() - room.game_info_updated_at <= GAMEINFO_MAX_AGE_MS
-                            ? info : undefined;
+                        const freshInfo = info;
                         send(ws, {
                             type: WSMessageType.ROOM_RESTORED,
                             payload: {
@@ -334,14 +487,21 @@ export function setupWebSocketServer(app) {
                 }
                 if (currentClient.room_id)
                     removeFromRoom(currentClient, true);
-                const room = createRoom(payload.name.trim(), payload.map.trim(), currentClient.user_id, payload.maxPlayers);
+                const mode = payload.mode === 'bot' ? 'bot' : 'host';
+                if (mode === 'bot' && Array.from(rooms.values()).some((r) => r.mode === 'bot')) {
+                    sendError(ws, 'Bot is busy: a bot room already exists');
+                    return;
+                }
+                const room = createRoom(payload.name.trim(), payload.map.trim(), currentClient.user_id, payload.maxPlayers, mode);
                 currentClient.room_id = room.id;
-                currentClient.is_host = true;
+                currentClient.is_host = mode !== 'bot';
                 // Хост тоже участник чата — фиксируем время входа
                 if (!roomChatJoinedAt.has(room.id))
                     roomChatJoinedAt.set(room.id, new Map());
                 roomChatJoinedAt.get(room.id).set(currentClient.user_id, room.created_at);
                 send(ws, { type: WSMessageType.ROOM_CREATED, payload: room });
+                if (mode === 'bot')
+                    void startBotPoll(room.id, payload.map.trim());
                 broadcastRoomList();
                 break;
             }

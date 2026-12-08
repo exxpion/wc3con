@@ -43,6 +43,12 @@ logs/
 # TypeScript
 *.tsbuildinfo
 
+# Test maps (large binaries)
+testmaps/
+server/maps/
+# Blizzard script files extracted from the game, never commit
+server/bot-data/
+
 # Temporary
 tmp/
 temp/

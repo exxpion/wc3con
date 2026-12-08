@@ -4,7 +4,7 @@ export declare const db: Database.Database;
 export declare const dbGetUserByUsername: (username: string) => User | undefined;
 export declare const dbGetUserByEmail: (email: string) => User | undefined;
 export declare const dbGetUserById: (id: number) => User | undefined;
-export declare const dbCreateUser: (username: string, passwordHash: string, email: string, ip: string) => User;
+export declare const dbCreateUser: (username: string, passwordHash: string, email: string | null, ip: string, emailVerified?: number) => User;
 export declare const dbUpdatePassword: (userId: number, passwordHash: string) => void;
 export declare const dbCountUsersFromIpToday: (ip: string) => number;
 export declare const dbSetLastIp: (userId: number, ip: string) => void;
