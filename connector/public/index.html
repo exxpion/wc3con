@@ -316,7 +316,10 @@
 
   function showPanel(...ids) {
     ['loginFields','registerFields','registerCodeFields','forgotEmailFields','forgotCodeFields']
-      .forEach(id => document.getElementById(id).style.display = ids.includes(id) ? '' : 'none');
+      .forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = ids.includes(id) ? '' : 'none';
+      });
   }
 
   function showAuthTabs(visible) {
@@ -510,11 +513,9 @@
     if (e.key !== 'Enter') return;
     const wrap = document.getElementById('authWrap');
     if (wrap.style.display === 'none') return;
-    if (document.getElementById('loginFields').style.display !== 'none') doLogin();
-    else if (document.getElementById('registerFields').style.display !== 'none') doRegisterStart();
-    else if (document.getElementById('registerCodeFields').style.display !== 'none') doRegisterConfirm();
-    else if (document.getElementById('forgotEmailFields').style.display !== 'none') doForgotStart();
-    else if (document.getElementById('forgotCodeFields').style.display !== 'none') doReset();
+    const visible = (id) => { const el = document.getElementById(id); return !!el && el.style.display !== 'none'; };
+    if (visible('loginFields')) doLogin();
+    else if (visible('registerFields')) doRegisterStart();
   });
 </script>
 </body>

@@ -34,8 +34,10 @@ const GAME_END_TIMEOUT_MS = 15_000; // 15 сек без GAMEINFO = игра за
 // загрузиться. Чтобы вернуть функцию, поставьте true.
 const AUTO_CLOSE_ON_GAMEINFO_TIMEOUT = false;
 
-// По умолчанию для тестового режима используем локальный сервер
-const API_URL = process.env.WC3_SERVER_HTTP_URL || 'http://127.0.0.1:3001';
+// Тестовый сервер на VPS (pm2: wc3-server-test, порт 3001). Для локальной отладки
+// адрес можно переопределить: WC3_SERVER_HTTP_URL=http://127.0.0.1:3001
+const DEFAULT_TEST_SERVER_URL = 'http://185.125.101.19:3001';
+const API_URL = process.env.WC3_SERVER_HTTP_URL || DEFAULT_TEST_SERVER_URL;
 const SERVER_URL = process.env.WC3_SERVER_WS_URL || API_URL.replace(/^http/, 'ws') + '/ws';
 // Порт самого Warcraft III. Коннектор его НЕ занимает — он только обращается к WC3 по этому порту.
 const WC3_PORT = 6112;
@@ -394,9 +396,13 @@ function connectWSClient(token: string) {
       notice('Соединение с relay восстановлено');
     },
 
-    onRoomClosed: () => {
+    onRoomClosed: (reason) => {
       resetRoomState();
-      notice('Хост закрыл комнату');
+      // При ошибке бота причина уже показана отдельным сообщением (connector:error):
+      // не затираем её общим текстом.
+      if (reason !== 'bot_error') {
+        notice(reason === 'game_ended' ? 'Игра завершена — комната закрыта' : 'Хост закрыл комнату');
+      }
       sendToRenderer('connector:room-left');
     },
 

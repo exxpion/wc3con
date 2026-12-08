@@ -16,7 +16,7 @@ export interface WSClientOptions {
     onRoomCreated: (roomId: string, room: any) => void;
     onRoomJoined: (roomId: string, room: any, gameInfo: Buffer | null) => void;
     onRoomRestored?: (roomId: string, room: any, gameInfo: Buffer | null) => void;
-    onRoomClosed: () => void;
+    onRoomClosed: (reason?: string) => void;
     onRoomList: (rooms: any[]) => void;
     onGameInfo: (gameInfo: Buffer) => void;
     onGameInfoLost?: () => void;

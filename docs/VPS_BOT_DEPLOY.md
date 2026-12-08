@@ -1,201 +1,103 @@
-# Инструкция по установке бота expbot на VPS (тестовый сервер)
+# Тестовый сервер с ботом-хостом (ветка `test/bot-host`)
 
-## 1. Создание каталога для карт
+Тест: `/opt/wc3con-test`, порт `3001`, pm2 `wc3-server-test`, бот — отдельный процесс pm2 `expbot`.
+Прод (`/opt/wc3con`, порт 3000, `wc3-server`, ветка `main`) **не трогаем**.
 
-```bash
-mkdir -p /opt/wc3con-test/server/maps
+Запрещено: `pm2 restart all|stop all|delete all|kill`, `deploy.sh`, любые команды в `/opt/wc3con`.
+
+## Как это работает
+
+```
+WC3 гостя ─TCP→ коннектор (127.0.0.1:случайный порт) ─WebSocket→ wc3-server-test (:3001)
+                                                                     │ TCP 127.0.0.1:6113
+                                                                     ▼
+                                                               expbot (бот-хост)
 ```
 
-## 2. Обновление кода на VPS
+- `wc3-server-test` принимает комнаты/WebSocket и туннелирует TCP игроков к боту.
+- `expbot` слушает **только 127.0.0.1**: UDP 6112 (поиск игры), TCP 6113 (игроки), HTTP 6120 (управление).
+  Наружу эти порты открывать **не нужно**. В `ufw` нужен только `3001/tcp`.
+- Сервер ходит к боту по `http://127.0.0.1:6120`. Если `expbot` не запущен, при создании комнаты
+  будет ошибка «Бот не смог создать игру: fetch failed».
+
+## Файлы, которых нет в git (кладём вручную)
+
+| Что | Куда на VPS | Откуда |
+|-----|-------------|--------|
+| `common.j`, `blizzard.j` | `/opt/wc3con-test/server/bot-data/` | папка `server/bot-data` из локального проекта (или `node scripts/extract-war3-scripts.mjs`) |
+| `server/.env` | `/opt/wc3con-test/server/.env` | создать вручную, см. ниже |
+
+Без `bot-data` загрузка карты падает с ошибкой «Нет common.j/blizzard.j».
+
+```bash
+mkdir -p /opt/wc3con-test/server/bot-data /opt/wc3con-test/server/maps
+# с локального ПК:
+scp server/bot-data/common.j server/bot-data/blizzard.j root@185.125.101.19:/opt/wc3con-test/server/bot-data/
+```
+
+`/opt/wc3con-test/server/.env` (не копировать с локального ПК и с прода!):
+
+```env
+PORT=3001
+HOST=0.0.0.0
+NODE_ENV=production
+JWT_SECRET=<node -e "console.log(require('crypto').randomBytes(32).toString('hex'))">
+```
+
+Важно: `HOST=127.0.0.1` сделает сервер недоступным снаружи (клиенты не подключатся).
+
+## Обновление (безопасный порядок)
+
+Не собирать, пока на проде идёт игра. Всё через `nice`, чтобы не нагружать VPS.
 
 ```bash
 cd /opt/wc3con-test
 git fetch origin
 git checkout test/bot-host
-git pull origin test/bot-host
-```
+git pull --ff-only origin test/bot-host
 
-## 3. Установка зависимостей
+# НЕ копировать package-lock.json с прода: в нём нет stormlib-js и @fastify/multipart,
+# из-за чего `npm ci` падает ("package.json and package-lock.json are not in sync").
+nice -n 19 npm install --workspace=server --include-workspace-root=false
+nice -n 19 npm run build --workspace=server
 
-**Важно:** Копируем `package-lock.json` из prod-сервера (корень), чтобы зависимости совпадали:
-
-```bash
-cp /opt/wc3con/package-lock.json /opt/wc3con-test/
-npm ci --workspace=server
-```
-
-## 4. Компиляция серверного кода
-
-```bash
-cd /opt/wc3con-test/server
-npx tsc
-```
-
-## 5. Запуск expbot через pm2
-
-Бот запускается как **отдельный процесс** `expbot`:
-
-```bash
-cd /opt/wc3con-test/server
-pm2 start dist/bot/index.js --name expbot --time
+pm2 restart wc3-server-test
+pm2 describe expbot >/dev/null 2>&1 \
+  && pm2 restart expbot \
+  || pm2 start /opt/wc3con-test/server/dist/bot/index.js --name expbot --cwd /opt/wc3con-test/server
 pm2 save
 ```
 
-**Переменные окружения** (если нужны):
-- `BOT_UDP_PORT=6112` (UDP порт для SEARCHGAME, по умолчанию 6112)
-- `BOT_TCP_PORT=6113` (TCP порт для подключения игроков, по умолчанию 6113)
-- `BOT_HTTP_PORT=6120` (HTTP API для управления ботом, localhost, по умолчанию 6120)
-- `MAPS_DIR=/opt/wc3con-test/server/maps` (каталог карт, по умолчанию `./maps`)
+Или одной командой: `bash /opt/wc3con-test/scripts/vps-update-test.sh`.
 
-Если переменные не заданы, используются дефолтные значения.
-
-## 6. Перезапуск основного сервера
+## Проверка
 
 ```bash
+pm2 list                                   # wc3-server-test и expbot: online; wc3-server (прод) не перезапускался
+curl -s 127.0.0.1:3001/health              # {"status":"ok",...}
+curl -s 127.0.0.1:6120/health              # {"status":"ok"}
+curl -s 127.0.0.1:6120/status              # {"active":false} пока игры нет
+pm2 logs expbot --lines 20 --nostream      # UDP listening on 127.0.0.1:6112 / TCP ... :6113
+pm2 describe wc3-server-test | grep "exec cwd"   # /opt/wc3con-test/server
+```
+
+## Частые ошибки
+
+| Сообщение | Причина |
+|-----------|---------|
+| `Бот не смог создать игру: fetch failed` | `expbot` не запущен или упал (`pm2 logs expbot`) |
+| `Нет common.j/blizzard.j в ...` | не скопирована папка `bot-data` |
+| `ENOENT ... maps/<файл>` | карта не загружена (кнопка «Карта» в коннекторе делает upload) |
+| `Недопустимое имя карты` | имя > 39 символов или не латиница/цифры/`._-()[]` |
+| `Bot is busy: a bot room already exists` | бот держит одну игру; закройте существующую комнату |
+| EADDRINUSE 6112/6113/6120 | порт занят: другой экземпляр бота; `BOT_UDP_PORT`/`BOT_TCP_PORT`/`BOT_HTTP_PORT` в `.env` (читается и сервером, и ботом) |
+| Клиент не подключается | `HOST=127.0.0.1` в `.env`, закрыт `3001/tcp` в ufw, либо exe собран со старым адресом |
+
+## Откат
+
+```bash
+pm2 delete expbot && pm2 save
+git -C /opt/wc3con-test checkout <прежний_коммит>
+nice -n 19 npm run build --workspace=server
 pm2 restart wc3-server-test
 ```
-
-## 7. Проверка статуса
-
-```bash
-pm2 list
-pm2 logs expbot --lines 20
-pm2 logs wc3-server-test --lines 20
-```
-
-Ожидается:
-- `expbot` — online
-- `wc3-server-test` — online
-- В логах expbot: `[ExpBot UDP] listening on 0.0.0.0:6112`, `[ExpBot TCP] listening on 0.0.0.0:6113`, `[ExpBot HTTP] listening on 127.0.0.1:6120`
-
-## 8. Открытие портов бота
-
-**UDP 6112** и **TCP 6113** должны быть открыты для входящих подключений (это порты, куда игроки подключаются из Warcraft III):
-
-```bash
-sudo ufw allow 6112/udp
-sudo ufw allow 6113/tcp
-sudo ufw status | grep 611
-```
-
-## 9. Тестирование бота
-
-**Проверка HTTP API (localhost):**
-
-```bash
-curl http://127.0.0.1:6120/health
-# Ожидается: {"status":"ok"}
-
-curl http://127.0.0.1:6120/status
-# Ожидается: {"active":false,"gameName":null,"mapName":null,"playerCount":0}
-```
-
-**Проверка UDP SEARCHGAME (локально на VPS, ncat/nc):**
-
-```bash
-echo -ne '\xf7\x2f\x00\x00' | nc -u -w 1 127.0.0.1 6112 | xxd
-```
-
-Если игра не создана, ответа не будет. После создания игры через коннектор ожидается бинарный пакет `GAMEINFO`.
-
-## 10. Загрузка карт с клиента
-
-Карты загружаются **автоматически** из коннектора:
-1. Игрок нажимает **«Карта»** → выбирает `.w3x` или `.w3m` файл
-2. Коннектор отправляет файл на сервер через `POST /api/maps/upload`
-3. Сервер сохраняет карту в `/opt/wc3con-test/server/maps/<имя_файла>`
-4. При создании комнаты бот использует эту карту
-
-**Ручная загрузка (если нужно):**
-
-```bash
-scp mymap.w3x root@185.125.101.19:/opt/wc3con-test/server/maps/
-```
-
----
-
-## Порты тестового сервера (сводка)
-
-| Порт | Протокол | Назначение | Доступ |
-|------|----------|------------|--------|
-| 3001 | HTTP | Fastify API сервера (регистрация, auth, /health) | Внешний |
-| 3001 | WebSocket | WS relay для коннектора | Внешний |
-| 6112 | UDP | Бот: SEARCHGAME (обнаружение игры в WC3) | Внешний |
-| 6113 | TCP | Бот: подключение игроков (W3GS протокол) | Внешний |
-| 6120 | HTTP | Бот: HTTP API (управление ботом) | Localhost |
-
----
-
-## Как создать игру через коннектор
-
-1. Запустить `WC3-Connector-TEST.exe`
-2. Залогиниться
-3. Нажать **«Карта»** → выбрать `.w3x` / `.w3m`
-4. Ввести название игры
-5. Нажать **«Создать»**
-6. Бот автоматически создаст LAN-игру в Warcraft III
-7. Все игроки (включая создателя) нажимают **«Запустить WC3»** → Локальная сеть → видят игру
-8. Любой игрок в игровом чате пишет `!s` → игра стартует мгновенно
-
----
-
-## Команды pm2
-
-```bash
-# Список процессов
-pm2 list
-
-# Логи бота
-pm2 logs expbot
-
-# Перезапуск бота
-pm2 restart expbot
-
-# Остановка бота
-pm2 stop expbot
-
-# Удаление процесса бота
-pm2 delete expbot
-
-# Перезапуск сервера
-pm2 restart wc3-server-test
-
-# Показать детали процесса
-pm2 show expbot
-pm2 show wc3-server-test
-```
-
----
-
-## Проверка прода (что он не пострадал)
-
-```bash
-pm2 show wc3-server | grep -E "uptime|restarts"
-curl http://185.125.101.19:3000/health
-```
-
-`restarts` должен остаться 0 (или прежним), uptime не должен обнулиться.
-
----
-
-## Откат (если что-то пошло не так)
-
-```bash
-pm2 delete expbot
-pm2 restart wc3-server-test
-# Вернуться на main:
-cd /opt/wc3con-test
-git checkout main
-git pull origin main
-npm ci --workspace=server
-cd server && npx tsc
-pm2 restart wc3-server-test
-```
-
----
-
-## Следующие этапы
-
-- **Этап 2:** Невидимый слот бота (сейчас бот не занимает слот в игре)
-- **Этап 3:** Загрузка `.w3x` / `.w3m` карт и парсинг слотов (сейчас бот не читает файлы карт)
-- **Этап 4:** Команды в игровом чате (`!ping`, `!kick`, `!start` с отсчётом)

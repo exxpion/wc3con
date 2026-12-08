@@ -1,3 +1,4 @@
+import '../env.js'; // must stay first: the bot process reads BOT_*/MAPS_DIR from .env too
 import Fastify from 'fastify';
 import { ExpBot } from './expbot.js';
 import { ensureMapsDir } from './map.js';

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'fs';
-import path from 'path';
+import './env.js'; // must stay first: loads .env before the other modules read process.env
+import { createRequire } from 'module';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
@@ -9,28 +9,31 @@ import { setupMapRoutes } from './routes/maps.js';
 import { setupWebSocketServer } from './ws/index.js';
 import { startDbCleanup } from './db/index.js';
 import { initMailer } from './mailer.js';
-// Load a local .env file without adding a runtime dependency. Existing process
-// environment variables always take precedence.
-const envPath = path.resolve(process.cwd(), '.env');
-if (existsSync(envPath)) {
-    for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-        const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
-        if (match && process.env[match[1]] === undefined)
-            process.env[match[1]] = match[2].replace(/^['"]|['"]$/g, '');
-    }
-}
 // Init mailer after .env is loaded
 initMailer();
+// pino-pretty is a devDependency: use it only when it is actually installed, so a server
+// started without dev packages (npm ci --omit=dev) or with a missing .env still boots.
+function prettyLoggerAvailable() {
+    if (process.env.NODE_ENV === 'production')
+        return false;
+    try {
+        createRequire(import.meta.url).resolve('pino-pretty');
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
 const app = Fastify({
-    logger: process.env.NODE_ENV === 'production'
-        ? { level: 'info' }
-        : {
+    logger: prettyLoggerAvailable()
+        ? {
             level: 'info',
             transport: {
                 target: 'pino-pretty',
                 options: { translateTime: 'HH:MM:ss Z', ignore: 'pid,hostname' },
             },
-        },
+        }
+        : { level: 'info' },
 });
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32 || JWT_SECRET.includes('change-this-secret')) {

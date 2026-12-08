@@ -292,7 +292,7 @@ class WSRelayClient {
                 this.relayPaused = false;
                 this.tunnelQueue = [];
                 this.queuedTunnelBytes = 0;
-                this.options.onRoomClosed();
+                this.options.onRoomClosed(typeof payload?.reason === 'string' ? payload.reason : undefined);
                 break;
             case types_js_1.WSMessageType.ROOM_LIST:
                 if (Array.isArray(payload))

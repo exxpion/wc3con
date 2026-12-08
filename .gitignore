@@ -52,3 +52,14 @@ server/bot-data/
 # Temporary
 tmp/
 temp/
+
+# Stray tsc output next to sources (real output goes to dist/)
+server/src/**/*.js
+server/src/**/*.js.map
+server/src/**/*.d.ts
+connector/src/**/*.js
+connector/src/**/*.js.map
+connector/src/**/*.d.ts
+connector/vite.config.js
+connector/vite.config.js.map
+connector/vite.config.d.ts

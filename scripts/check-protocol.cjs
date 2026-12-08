@@ -26,8 +26,8 @@ for (const [key, value] of server) {
 
 const clientSource = fs.readFileSync(path.join(root, 'connector/src/main/wc3/ws-relay-client.ts'), 'utf8');
 const serverSource = fs.readFileSync(path.join(root, 'server/src/ws/index.ts'), 'utf8');
-if (!/WS_PROTOCOL_VERSION\s*=\s*1/.test(clientSource)) problems.push('client protocol version is not 1');
-if (!/PROTOCOL_VERSION\s*=\s*1/.test(serverSource)) problems.push('server protocol version is not 1');
+if (!/WS_PROTOCOL_VERSION\s*=\s*2/.test(clientSource)) problems.push('client protocol version is not 2');
+if (!/PROTOCOL_VERSION\s*=\s*2/.test(serverSource)) problems.push('server protocol version is not 2');
 if (!/RECONNECT_GRACE_MS\s*=\s*180_000/.test(serverSource)) problems.push('server reconnect grace period is not 180 seconds');
 if (!/},\s*180_000\)/.test(clientSource)) problems.push('client reconnect grace period is not 180 seconds');
 
@@ -35,4 +35,4 @@ if (problems.length) {
   console.error('WebSocket protocol mismatch:\n- ' + problems.join('\n- '));
   process.exit(1);
 }
-console.log(`WebSocket protocol OK: ${client.size} message types, protocolVersion=1`);
+console.log(`WebSocket protocol OK: ${client.size} message types, protocolVersion=2`);
